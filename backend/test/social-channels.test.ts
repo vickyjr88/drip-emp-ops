@@ -78,7 +78,7 @@ const happy = (u: URL): Reply => {
 test('Instagram: the account is found from the Page, the picture and caption become a container, then it is published', async () => {
   const { client, calls } = instagram(happy);
   const out = await client.publish('https://api.dripemporium.store/social-posting/media/x.jpg', 'Nike');
-  assert.deepEqual(out, { ok: true, id: 'm1', permalink: 'https://www.instagram.com/p/abc/' });
+  assert.deepEqual(out, { ok: true, id: 'm1', permalink: 'https://www.instagram.com/p/abc/', photos: 1, detail: undefined });
   const made = calls.find((c) => c.path === '1784/media')!;
   assert.deepEqual(made.body, { image_url: 'https://api.dripemporium.store/social-posting/media/x.jpg', caption: 'Nike' });
   assert.deepEqual(calls.find((c) => c.path === '1784/media_publish')!.body, { creation_id: 'c1' });

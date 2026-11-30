@@ -1,7 +1,7 @@
 # Social posting: products posted to Facebook, Instagram, Threads, X and TikTok automatically
 
 Portal > **Social Posting**. At set times each day (default **09:00, 13:00 and 19:00 Nairobi**, up to six) the engine picks a product and
-posts it to the Drip Emporium Facebook Page, Instagram, Threads, X and TikTok (each switched on separately): the product photo with a caption of the name, price, sizes in stock, a link to the product,
+posts it to the Drip Emporium Facebook Page, Instagram, Threads, X and TikTok (each switched on separately): the product's photos with a caption of the name, price, sizes in stock, a link to the product,
 the WhatsApp link and the shop's location. It is **fully automatic**: no one approves a post first. Because every post is public it is
 **off until someone turns it on** on the screen.
 
@@ -30,6 +30,26 @@ Nike Air Force 1 White
 
 The opening line varies by product and day. The link is tagged, so **Insights counts these visits as Facebook** (campaign `autopost`), next to ad traffic.
 The comments they draw are answered by the Facebook comment replies (docs/FACEBOOK-COMMENTS.md): a private Messenger reply and a public one.
+
+## Photos per post
+
+**Photos per post** on the screen sets how many of a product's photos go out: **5** unless changed, 1 to 10. A product with fewer posts what it has. The cover goes first,
+then the others in their order on the product page. It saves as soon as it is chosen, and **Preview the next posts** shows exactly which photos each channel would get.
+Migration `20261130090000_add_social_photos`.
+
+| Channel | How several photos go out |
+|---|---|
+| Facebook | each is uploaded unpublished, then one Page post carries them all with the text |
+| Instagram | a carousel. Instagram shows every picture in the first one's shape, so the others are centred on white at that size (nothing is cut off) |
+| Threads | a carousel |
+| X | **4 at most**, X's own limit |
+| TikTok | one photo set, the cover first |
+
+- With one photo (the setting at 1, or a product that has only one) each channel is sent the post the same way as before.
+- If a later photo is refused for good, the post goes without it and its row says how many were left out. If the **cover** is refused, or a photo hits trouble that may pass, nothing goes out; passing trouble is tried again with the same photos, even if the setting has changed since.
+- Sending several takes longer. **Post now** answers after 40 seconds at the latest (the web server gives up at 60); if it is still sending it says so, and the post shows under the recent posts when done. A post marks itself as in progress every minute, so the other server does not take a slow one for stuck and send it twice.
+- On X, whether each extra picture is charged is not documented (see the cost below): check the usage in the X console after the first days, and lower the setting if it matters.
+- Taking down a several-photo Facebook post deletes the post. This has not been tried on the real Page, so check whether its photos are left in the Page's photos.
 
 ## Guards (because nothing is reviewed)
 
@@ -89,9 +109,9 @@ that platform allows. Migration `20261125120000_social_more_channels` adds the s
 | X | up to 280 (a link counts as 23, an emoji as 2): name, price, sizes, the tagged link, number, tags; the location, sizes and number go first when it is too long | `utm_source=x` | yes | **per post** (below) |
 | TikTok | a title of at most 90 characters (the product name) and a description | not clickable: plain address and number | **No**: delete it in the TikTok app | free |
 
-**The picture.** Instagram takes JPEG only (no PNG or WebP), 8 MB at most, and only a shape between 4:5 and 1.91:1. Product photos are PNG, WebP or JPEG in any shape,
+**The pictures.** Instagram takes JPEG only (no PNG or WebP), 8 MB at most, and only a shape between 4:5 and 1.91:1. Product photos are PNG, WebP or JPEG in any shape,
 so the app converts each one: transparency becomes white, the colours are made sRGB, a photo outside the allowed shape is centred on white to the nearest allowed shape (nothing is cut off),
-and it is brought to 1080 wide. Instagram and TikTok fetch the converted copy from `<API address>/social-posting/media/<post id>.jpg`, a public address that only answers for a real post's
+and it is brought to 1080 wide. Instagram and TikTok fetch the converted copy from `<API address>/social-posting/media/<post id>.jpg` (the cover; the others are `<post id>-<n>.jpg` in the cover's shape and `<post id>-<n>-full.jpg` in their own), a public address that only answers for the photos of a real post's
 random id. X is sent the same copy directly. (The API address is `PUBLIC_API_ORIGIN`, else `MEDIA_PUBLIC_BASE_URL`, which production already has.)
 
 ### Instagram
@@ -137,7 +157,7 @@ two backend slots never renew at once (whoever loses picks up the winner's login
    - **Publish directly**: posts go public on their own. TikTok blocks this (`unaudited_client_can_only_post_to_private_accounts`) until the app has passed its audit
      (apply from the Content Posting API page in the developer portal). Switch to it only then.
 
-Photo posts are one picture (TikTok "photo mode"). A post is checked until TikTok reports it posted or in the inbox; if it is still processing after 90 seconds it is recorded as sent, with the id to look for in the TikTok app, and not posted twice.
+Posts use TikTok "photo mode". A post is checked until TikTok reports it posted or in the inbox; if it is still processing after 90 seconds it is recorded as sent, with the id to look for in the TikTok app, and not posted twice.
 
 ### What was and was not tested
 
@@ -147,7 +167,7 @@ a picture shape). Preview, then one **Post now**, before **Start posting**, as f
 
 ## Not built yet
 
-- Several photos per post (only the first photo is used), and choosing by sales rather than stock.
+- Choosing by sales rather than stock.
 - TikTok videos, Instagram Reels and Stories, X threads.
 
 ## WhatsApp Status kit

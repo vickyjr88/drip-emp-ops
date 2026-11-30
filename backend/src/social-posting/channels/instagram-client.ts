@@ -1,5 +1,5 @@
 import { isTransientFacebookError } from '../../facebook-comments/facebook-comments';
-import { Call, Posted, sleep } from './types';
+import { Call, Posted, leftOut, sleep } from './types';
 
 /**
  * Instagram, through the Meta Graph API: the same Facebook Page token the Page posts use, once it carries the Instagram permissions, and
@@ -61,11 +61,9 @@ export class InstagramClient {
     return value;
   }
 
-  async publish(imageUrl: string, caption: string): Promise<Posted> {
-    const account = await this.account();
-    if ('error' in account) return { ok: false, error: account.error, transient: false };
-
-    const made = await this.api(`${account.id}/media`, 'POST', { image_url: imageUrl, caption });
+  /** Makes a container and waits until Instagram has fetched its picture. */
+  private async container(accountId: string, body: Record<string, string>): Promise<{ id: string } | Extract<Posted, { ok: false }>> {
+    const made = await this.api(`${accountId}/media`, 'POST', body);
     const container = made?.data?.id;
     if (!made || made.status >= 300 || !container) return instagramFailure(made);
 
@@ -79,11 +77,36 @@ export class InstagramClient {
       if (Date.now() >= until) return { ok: false, error: 'Instagram was still preparing the post; it will be tried again', transient: true };
       await sleep(this.cfg.pollMs ?? 3_000);
     }
+    return { id: String(container) };
+  }
 
-    const published = await this.api(`${account.id}/media_publish`, 'POST', { creation_id: String(container) });
+  /**
+   * One picture is an ordinary post; two or more are a carousel, with the caption on the carousel. A later picture Instagram refuses for good
+   * is left out; a refused first picture, or anything that may pass if tried again, fails the whole post so it never goes out short by chance.
+   */
+  async publish(images: string | string[], caption: string): Promise<Posted> {
+    const account = await this.account();
+    if ('error' in account) return { ok: false, error: account.error, transient: false };
+    const urls = Array.isArray(images) ? images : [images];
+
+    const children: string[] = [];
+    let dropped = 0;
+    if (urls.length > 1) {
+      for (const [index, url] of urls.entries()) {
+        const child = await this.container(account.id, { image_url: url, is_carousel_item: 'true' });
+        if ('id' in child) children.push(child.id);
+        else if (index === 0 || child.transient) return child;
+        else dropped += 1;
+      }
+    }
+    const carousel = children.length > 1;
+    const top = await this.container(account.id, carousel ? { media_type: 'CAROUSEL', children: children.join(','), caption } : { image_url: urls[0], caption });
+    if (!('id' in top)) return top;
+
+    const published = await this.api(`${account.id}/media_publish`, 'POST', { creation_id: top.id });
     const id = published?.data?.id;
     if (!published || published.status >= 300 || !id) return instagramFailure(published);
     const link = await this.api(String(id), 'GET', { fields: 'permalink' });
-    return { ok: true, id: String(id), permalink: link?.data?.permalink ? String(link.data.permalink) : undefined };
+    return { ok: true, id: String(id), permalink: link?.data?.permalink ? String(link.data.permalink) : undefined, photos: carousel ? children.length : 1, detail: leftOut(dropped) };
   }
 }

@@ -26,14 +26,19 @@ export function plan(width: number, height: number): { width: number; height: nu
   return { width: w, height: Math.round(w / ratio), pad: false };
 }
 
-/** A JPEG made from any picture sharp can read. */
-export async function toJpeg(source: Buffer): Promise<Buffer> {
+export type Frame = { width: number; height: number };
+
+/**
+ * A JPEG made from any picture sharp can read. With a `frame` the picture is centred on white at exactly that size: Instagram crops every
+ * picture in a carousel to the first one's shape, so the others are given that shape here and nothing is cut off.
+ */
+export async function toJpeg(source: Buffer, frame?: Frame): Promise<Buffer> {
   const upright = sharp(source, { failOn: 'none' }).rotate();
   const meta = await upright.clone().metadata();
   const width = meta.autoOrient?.width ?? meta.width ?? 0;
   const height = meta.autoOrient?.height ?? meta.height ?? 0;
   if (!width || !height) throw new Error('The picture could not be read');
-  const target = plan(width, height);
+  const target = frame ? { ...frame, pad: true } : plan(width, height);
   const base = upright.clone().flatten({ background: '#ffffff' }).resize({
     width: target.width, height: target.height, fit: target.pad ? 'contain' : 'fill', background: '#ffffff',
   }).toColourspace('srgb');
@@ -45,7 +50,7 @@ export async function toJpeg(source: Buffer): Promise<Buffer> {
 }
 
 /** Downloads a product photo and converts it. Only https addresses; a photo that is huge or not a picture is refused. */
-export async function renditionFromUrl(url: string, fetchImpl: typeof fetch = fetch): Promise<Buffer> {
+export async function renditionFromUrl(url: string, fetchImpl: typeof fetch = fetch, frame?: Frame): Promise<Buffer> {
   if (!/^https:\/\//i.test(url)) throw new Error('The picture is not an https address');
   const response = await fetchImpl(url, { signal: AbortSignal.timeout(30_000) });
   if (!response.ok) throw new Error(`The picture could not be fetched (HTTP ${response.status})`);
@@ -53,5 +58,5 @@ export async function renditionFromUrl(url: string, fetchImpl: typeof fetch = fe
   if (length > MAX_SOURCE_BYTES) throw new Error('The picture is too large');
   const bytes = Buffer.from(await response.arrayBuffer());
   if (bytes.length > MAX_SOURCE_BYTES) throw new Error('The picture is too large');
-  return toJpeg(bytes);
+  return toJpeg(bytes, frame);
 }

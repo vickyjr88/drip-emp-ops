@@ -24,19 +24,19 @@ type Channel = 'FACEBOOK' | 'THREADS' | 'INSTAGRAM' | 'X' | 'TIKTOK';
 type ChannelStatus = { configured: boolean; enabled: boolean; nextPostAt: string | null; posted: number; failed: number; skipped: number; removed: number };
 type TikTokMode = 'INBOX' | 'DIRECT';
 type Status = {
-  allowed: boolean; times: string[]; cooldownDays: number; updatedBy: string;
+  allowed: boolean; times: string[]; cooldownDays: number; photosPerPost: number; updatedBy: string;
   facebook: ChannelStatus;
   threads: ChannelStatus & { tokenExpiresAt: string | null; tokenError: string | null };
   instagram: ChannelStatus & { account: string | null; problem: string | null };
   x: ChannelStatus;
   tiktok: ChannelStatus & { clientConfigured: boolean; mode: TikTokMode; account: string | null; connectedAt: string | null; refreshExpiresAt: string | null; error: string | null };
 };
-type SettingsPatch = { facebookEnabled?: boolean; threadsEnabled?: boolean; instagramEnabled?: boolean; xEnabled?: boolean; tiktokEnabled?: boolean; tiktokMode?: TikTokMode; times?: string[] };
+type SettingsPatch = { facebookEnabled?: boolean; threadsEnabled?: boolean; instagramEnabled?: boolean; xEnabled?: boolean; tiktokEnabled?: boolean; tiktokMode?: TikTokMode; times?: string[]; photosPerPost?: number };
 type Post = {
-  id: string; channel: Channel; slotKey: string; productName: string | null; productSlug: string | null; caption: string | null; imageUrl: string | null;
+  id: string; channel: Channel; slotKey: string; productName: string | null; productSlug: string | null; caption: string | null; imageUrl: string | null; imageUrls?: string[]; photoCount?: number | null;
   status: string; detail: string | null; externalId: string | null; permalink: string | null; postedAt: string | null; triggeredBy: string; createdAt: string;
 };
-type Preview = { product: { id: string; name: string; slug: string; imageUrl: string; brand: string | null } | null; caption: string | null };
+type Preview = { product: { id: string; name: string; slug: string; imageUrl: string; brand: string | null } | null; caption: string | null; photos?: string[] };
 type Previews = { previews: Record<Channel, Preview> };
 
 const CHANNELS: Channel[] = ['FACEBOOK', 'INSTAGRAM', 'THREADS', 'X', 'TIKTOK'];
@@ -248,6 +248,7 @@ export function SocialPostingView() {
     try {
       const result = await apiRequest<{ status: string; detail?: string | null; productName?: string | null }>('/social-posting/post-now', { method: 'POST', body: JSON.stringify({ channel, ...(shown ? { productId: shown.id } : {}) }) }, token!);
       if (result.status === 'POSTED') setFeedback(`Posted to ${CHANNEL_SHORT[channel]}${result.productName ? `: ${result.productName}` : ''}.`);
+      else if (result.status === 'PENDING') setFeedback(`${CHANNEL_SHORT[channel]}: ${result.detail}`);
       else setErrorMessage(`Not posted: ${result.detail || result.status}`);
       setPreview(null);
       await load(token!);
@@ -396,6 +397,18 @@ export function SocialPostingView() {
                   })}
 
                   <div style={{ marginTop: 18, borderTop: '1px solid var(--eef-border)', paddingTop: 14 }}>
+                    <label htmlFor="photos-per-post"><strong>Photos per post</strong></label>
+                    <p className="portal-muted" style={{ margin: '2px 0 8px' }}>
+                      A product with fewer photos posts what it has. The cover always goes first, then the others in their order on the product. X takes at most 4.
+                      One photo posts just the cover. Instagram shows every photo in a post at the first one&apos;s shape, so the others are given white edges to fit it.
+                    </p>
+                    <select id="photos-per-post" value={status.photosPerPost} disabled={!canEdit || busy === 'save'} style={{ minWidth: 120 }}
+                      onChange={(e) => { const n = Number(e.target.value); void save({ photosPerPost: n }, 'save', n === 1 ? 'Saved. Posts now carry only the cover.' : `Saved. Posts now carry up to ${n} photos.`); }}>
+                      {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((n) => <option key={n} value={n}>{n === 1 ? '1 (cover only)' : `Up to ${n}`}</option>)}
+                    </select>
+                  </div>
+
+                  <div style={{ marginTop: 18, borderTop: '1px solid var(--eef-border)', paddingTop: 14 }}>
                     <strong>Times (Nairobi), the same for every channel</strong>
                     <p className="portal-muted" style={{ margin: '2px 0 0' }}>A product is not posted again to the same channel for {status.cooldownDays} days.</p>
                     <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, margin: '8px 0' }}>
@@ -434,8 +447,19 @@ export function SocialPostingView() {
                         <strong>{CHANNEL_LABEL[channel]}</strong>
                         {p?.product ? (
                           <div style={{ display: 'flex', gap: 16, marginTop: 8, flexWrap: 'wrap' }}>
-                            {/* eslint-disable-next-line @next/next/no-img-element */}
-                            <img src={p.product.imageUrl} alt={p.product.name} style={{ width: 160, height: 160, objectFit: 'cover', borderRadius: 8 }} />
+                            <div style={{ width: 160 }}>
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img src={p.product.imageUrl} alt={p.product.name} style={{ width: 160, height: 160, objectFit: 'cover', borderRadius: 8 }} />
+                              {(p.photos?.length ?? 0) > 1 ? (
+                                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginTop: 4 }}>
+                                  {p.photos!.slice(1).map((url, i) => (
+                                    /* eslint-disable-next-line @next/next/no-img-element */
+                                    <img key={url} src={url} alt={`${p.product!.name}, photo ${i + 2}`} style={{ width: 37, height: 37, objectFit: 'cover', borderRadius: 4 }} />
+                                  ))}
+                                </div>
+                              ) : null}
+                              <p className="portal-muted" style={{ margin: '4px 0 0', fontSize: 12 }}>{(p.photos?.length ?? 1) === 1 ? '1 photo' : `${p.photos!.length} photos, in this order`}</p>
+                            </div>
                             <div style={{ flex: 1, minWidth: 240 }}>
                               <p className="portal-muted" style={{ margin: 0 }}>This is what would be posted. Nothing has been posted yet.</p>
                               <pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere', fontFamily: 'inherit', margin: '8px 0', padding: 12, borderRadius: 8, background: 'rgba(0,0,0,0.04)', fontSize: 14 }}>{p.caption}</pre>
@@ -468,7 +492,7 @@ export function SocialPostingView() {
                               <span className="portal-chip is-muted" style={{ marginLeft: 8 }}>{CHANNEL_SHORT[p.channel] ?? p.channel}</span>
                               <span className={s.cls} style={{ marginLeft: 8 }}>{s.label}</span>
                               <p className="portal-muted" style={{ margin: '2px 0 0' }}>
-                                {formatDateTime(p.postedAt ?? p.createdAt)} · {p.triggeredBy === 'schedule' ? 'scheduled' : `by ${p.triggeredBy}`}{p.detail ? ` · ${p.detail}` : ''}
+                                {formatDateTime(p.postedAt ?? p.createdAt)} · {p.triggeredBy === 'schedule' ? 'scheduled' : `by ${p.triggeredBy}`}{p.status === 'POSTED' && (p.photoCount ?? 0) > 1 ? ` · ${p.photoCount} photos` : ''}{p.detail ? ` · ${p.detail}` : ''}
                               </p>
                               {p.status === 'POSTED' && p.externalId ? (
                                 <p style={{ margin: '4px 0 0' }}>

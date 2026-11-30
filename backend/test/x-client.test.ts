@@ -25,7 +25,7 @@ test('a post uploads the picture, then posts with its id, and gives the link', a
     return url.endsWith('/media/upload') ? { status: 200, data: { data: { id: '1234' } } } : { status: 201, data: { data: { id: '987', text: 'x' } } };
   };
   const out = await new XClient(creds, call).publish(Buffer.from('jpeg-bytes'), 'Nike Air Max');
-  assert.deepEqual(out, { ok: true, id: '987', permalink: 'https://x.com/i/web/status/987' });
+  assert.deepEqual(out, { ok: true, id: '987', permalink: 'https://x.com/i/web/status/987', photos: 1, detail: undefined });
   assert.equal(calls[0].url, 'https://api.x.com/2/media/upload');
   assert.equal(calls[0].body.media_category, 'tweet_image');
   assert.equal(Buffer.from(calls[0].body.media, 'base64').toString(), 'jpeg-bytes');

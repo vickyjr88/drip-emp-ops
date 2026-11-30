@@ -46,6 +46,13 @@ export class UpdateSocialSettingsDto {
   @Min(7)
   @Max(365)
   cooldownDays?: number;
+
+  @ApiPropertyOptional({ example: 5, description: 'How many of a product\'s photos a post carries when it has them. X takes 4 at most.' })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  @Max(10)
+  photosPerPost?: number;
 }
 
 export class PostNowDto {

@@ -2591,6 +2591,8 @@ model SocialSetting {
   times            String[] @default(["09:00", "13:00", "19:00"])
   /// A product is not posted again to the same channel for this many days.
   cooldownDays     Int      @default(30)
+  /// How many of a product's photos a post carries, when it has them (1 to 10). The cover always goes first. X takes 4 at most.
+  photosPerPost    Int      @default(5)
   updatedBy        String   @default("system")
   updatedAt        DateTime @updatedAt
 }
@@ -2605,7 +2607,12 @@ model SocialPost {
   productName  String?
   productSlug  String?
   caption      String?
+  /// The cover: the first photo of the post.
   imageUrl     String?
+  /// Every photo chosen for the post, cover first. Empty on posts made before posts could carry more than one.
+  imageUrls    String[] @default([])
+  /// How many photos the channel took: fewer than chosen when one was refused.
+  photoCount   Int?
   /// PENDING (being posted), POSTED, RETRY (Facebook was unavailable, tried again shortly), FAILED or SKIPPED (nothing to post).
   status       String    @default("PENDING")
   detail       String?

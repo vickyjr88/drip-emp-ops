@@ -125,10 +125,10 @@ export class TikTokClient {
   }
 
   /**
-   * Posts one picture (TikTok "photo mode") from an address TikTok pulls it from. `caption`'s first line is the title.
+   * Posts one or more pictures (TikTok "photo mode"), cover first, from addresses TikTok pulls them from. `caption`'s first line is the title.
    * INBOX hands it to the owner's TikTok inbox; DIRECT publishes it, if the account allows a public post.
    */
-  async publishPhoto(accessToken: string, input: { imageUrl: string; title: string; description: string; mode: TikTokMode; username?: string | null }): Promise<Posted> {
+  async publishPhoto(accessToken: string, input: { imageUrl: string | string[]; title: string; description: string; mode: TikTokMode; username?: string | null }): Promise<Posted> {
     const auth = { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json; charset=UTF-8' };
     let privacy = 'SELF_ONLY';
     if (input.mode === 'DIRECT') {
@@ -145,7 +145,7 @@ export class TikTokClient {
       post_info: input.mode === 'DIRECT'
         ? { title: input.title, description: input.description, privacy_level: privacy, disable_comment: false, auto_add_music: true }
         : { title: input.title, description: input.description },
-      source_info: { source: 'PULL_FROM_URL', photo_cover_index: 0, photo_images: [input.imageUrl] },
+      source_info: { source: 'PULL_FROM_URL', photo_cover_index: 0, photo_images: Array.isArray(input.imageUrl) ? input.imageUrl : [input.imageUrl] },
     };
     const init = await this.call(`${API}/post/publish/content/init/`, { method: 'POST', headers: auth, body: JSON.stringify(body) }, 'TikTok publish init');
     const publishId = init?.data?.data?.publish_id;

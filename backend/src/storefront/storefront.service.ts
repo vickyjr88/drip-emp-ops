@@ -634,7 +634,7 @@ export class StorefrontService {
     const variantIds = products.flatMap((product) => product.variants.map((variant) => variant.id));
     const [stock, offers] = await Promise.all([this.stockMap(variantIds), this.offerMap(variantIds)]);
     const out: Array<{
-      id: string; slug: string; name: string; brand: string | null; categoryName: string | null; imageUrl: string | null;
+      id: string; slug: string; name: string; brand: string | null; categoryName: string | null; imageUrl: string | null; photos: string[];
       priceFrom: number; priceTo: number; offer: { price: number; was: number } | null; sizesInStock: string[]; stockUnits: number; createdAt: Date;
     }> = [];
     for (const product of products) {
@@ -647,6 +647,8 @@ export class StorefrontService {
         id: product.id, slug: product.slug, name: product.name, brand: product.brand ?? null,
         categoryName: product.category?.name ?? null,
         imageUrl: product.featuredImageUrl || gallery[0] || null,
+        // Cover first, then the rest as they are ordered on the product page.
+        photos: [...new Set([product.featuredImageUrl || gallery[0], ...gallery].filter((url): url is string => Boolean(url)))],
         priceFrom: Math.min(...inStockVariants.map((v: any) => v.priceKes)),
         priceTo: Math.max(...inStockVariants.map((v: any) => v.priceKes)),
         offer: offered ? { price: offered.priceKes, was: offered.wasPriceKes } : null,

@@ -8,6 +8,8 @@ export type PostableProduct = {
   brand: string | null;
   categoryName: string | null;
   imageUrl: string;
+  /** All the product's photos, cover first. Absent means only the cover. */
+  photos?: string[];
   priceFrom: number;
   priceTo: number;
   /** The best offer right now, when one is running. */
@@ -273,6 +275,19 @@ export function buildTikTokCaption(product: PostableProduct, ctx: PostContext, d
 export function splitTikTokCaption(caption: string): { title: string; description: string } {
   const [title, ...rest] = caption.split('\n');
   return { title: title.trim(), description: rest.join('\n').trim() };
+}
+
+// --- photos -----------------------------------------------------------------------------------------------------------
+
+export const MAX_PHOTOS_PER_POST = 10;
+/** The most pictures each channel takes in one post, where that is less than the most the setting allows. */
+export const CHANNEL_PHOTO_LIMIT: Record<string, number> = { X: 4 };
+
+/** The photos one post carries: the cover, then the product's other photos in their own order, as many as asked and the channel takes. */
+export function photosFor(channel: string, product: { imageUrl: string; photos?: string[] }, perPost: number): string[] {
+  const all = [product.imageUrl, ...(product.photos ?? [])].filter((url) => typeof url === 'string' && /^https:\/\//i.test(url));
+  const limit = Math.max(1, Math.min(MAX_PHOTOS_PER_POST, CHANNEL_PHOTO_LIMIT[channel] ?? MAX_PHOTOS_PER_POST, Math.floor(perPost) || 1));
+  return [...new Set(all)].slice(0, limit);
 }
 
 /** Whether a product is good enough to put on the brand's Page unattended. */

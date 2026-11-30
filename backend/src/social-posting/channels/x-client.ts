@@ -1,5 +1,5 @@
 import { createHmac, randomBytes } from 'crypto';
-import { Call, Posted } from './types';
+import { Call, Posted, leftOut } from './types';
 
 /**
  * X (Twitter). Posting uses the account's own OAuth 1.0a keys: four values from the X developer console that do not expire, so no
@@ -67,15 +67,24 @@ export class XClient {
     }, `X ${method} ${url.replace(API, '')}`);
   }
 
-  /** One picture and its text as a post. `image` is already a JPEG or PNG under 5 MB. */
-  async publish(image: Buffer, text: string): Promise<Posted> {
-    const up = await this.signed('POST', `${API}/media/upload`, { media: image.toString('base64'), media_category: 'tweet_image' });
-    const mediaId = up?.data?.data?.id;
-    if (!up || up.status >= 300 || !mediaId) return xFailure(up);
-    const made = await this.signed('POST', `${API}/tweets`, { text, media: { media_ids: [String(mediaId)] } });
+  /** Up to four pictures (cover first) and their text as one post. Each is already a JPEG or PNG under 5 MB. */
+  async publish(images: Buffer | Buffer[], text: string, alreadyDropped = 0): Promise<Posted> {
+    const pictures = (Array.isArray(images) ? images : [images]).slice(0, 4);
+    const mediaIds: string[] = [];
+    let dropped = alreadyDropped;
+    for (const [index, picture] of pictures.entries()) {
+      const up = await this.signed('POST', `${API}/media/upload`, { media: picture.toString('base64'), media_category: 'tweet_image' });
+      const mediaId = up?.data?.data?.id;
+      if (up && up.status < 300 && mediaId) { mediaIds.push(String(mediaId)); continue; }
+      const failed = xFailure(up);
+      // No credit or bad keys would refuse the post too, so only a refusal of this one picture is passed over.
+      if (index === 0 || failed.transient || [401, 402, 403].includes(up?.status ?? 0)) return failed;
+      dropped += 1;
+    }
+    const made = await this.signed('POST', `${API}/tweets`, { text, media: { media_ids: mediaIds } });
     const id = made?.data?.data?.id;
     if (!made || made.status >= 300 || !id) return xFailure(made);
-    return { ok: true, id: String(id), permalink: `https://x.com/i/web/status/${id}` };
+    return { ok: true, id: String(id), permalink: `https://x.com/i/web/status/${id}`, photos: mediaIds.length, detail: leftOut(dropped) };
   }
 
   async remove(id: string): Promise<{ removed: boolean; detail: string | null }> {

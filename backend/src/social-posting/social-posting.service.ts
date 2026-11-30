@@ -1,6 +1,7 @@
 import { Injectable, Logger, NotFoundException, OnApplicationBootstrap, OnApplicationShutdown, Inject, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { createHash } from 'crypto';
+import sharp from 'sharp';
 import { PrismaService } from '../prisma/prisma.service';
 import { PageContentService } from '../page-content/page-content.service';
 import { StorefrontService } from '../storefront/storefront.service';
@@ -10,9 +11,9 @@ import { shopFacts } from '../facebook-comments/shop-facts';
 import { storefrontOrigin } from '../common/storefront-origin';
 import {
   PostableProduct, buildCaption, buildInstagramCaption, buildThreadsCaption, buildTikTokCaption, buildXCaption, cleanTimes, dueSlots, isPostable, nairobiParts,
-  nextSlot, pickProduct, splitTikTokCaption,
+  nextSlot, photosFor, pickProduct, splitTikTokCaption,
 } from './social-post';
-import { Call, Posted, sleep } from './channels/types';
+import { Call, Posted, leftOut, sleep } from './channels/types';
 import { InstagramClient } from './channels/instagram-client';
 import { TikTokClient, TikTokMode, authorizeUrl, checkState, signState } from './channels/tiktok-client';
 import { XClient, XCredentials } from './channels/x-client';
@@ -24,6 +25,9 @@ const MAX_ATTEMPTS = 3;
 const RETRY_AFTER_MS = 4 * 60_000;
 /** A post stuck PENDING (the backend stopped mid-post) is looked at again after this long. */
 const STUCK_AFTER_MS = 10 * 60_000;
+const HEARTBEAT_MS = 60_000;
+/** How long Post now waits before answering. The web server in front gives up at 60 seconds. */
+const postNowWaitMs = () => Number(process.env.POST_NOW_WAIT_MS || 40_000);
 const DAY_MS = 86_400_000;
 const THREADS_API = 'https://graph.threads.net/v1.0';
 /** Renew a Threads token when it has less than this left (it lasts 60 days). */
@@ -37,9 +41,9 @@ export const socialPostingAllowed = () => (process.env.SOCIAL_POSTING || 'true')
 
 type Settings = {
   facebookEnabled: boolean; threadsEnabled: boolean; instagramEnabled: boolean; xEnabled: boolean; tiktokEnabled: boolean; tiktokMode: TikTokMode;
-  times: string[]; cooldownDays: number; updatedBy: string;
+  times: string[]; cooldownDays: number; photosPerPost: number; updatedBy: string;
 };
-const DEFAULTS: Settings = { facebookEnabled: false, threadsEnabled: false, instagramEnabled: false, xEnabled: false, tiktokEnabled: false, tiktokMode: 'INBOX', times: ['09:00', '13:00', '19:00'], cooldownDays: 30, updatedBy: 'system' };
+const DEFAULTS: Settings = { facebookEnabled: false, threadsEnabled: false, instagramEnabled: false, xEnabled: false, tiktokEnabled: false, tiktokMode: 'INBOX', times: ['09:00', '13:00', '19:00'], cooldownDays: 30, photosPerPost: 5, updatedBy: 'system' };
 
 const hashOf = (text: string) => createHash('sha256').update(text).digest('hex');
 
@@ -87,7 +91,13 @@ export class SocialPostingService implements OnApplicationBootstrap, OnApplicati
     const site = storefrontOrigin();
     return /^https:\/\/(?!api\.)/.test(site) ? site.replace('https://', 'https://api.') : 'http://localhost:3101';
   }
-  mediaUrl(postId: string) { return `${this.publicApi()}/social-posting/media/${postId}.jpg`; }
+  /**
+   * Where a post's pictures are fetched from. The cover is `<id>.jpg`. Another picture is `<id>-<n>.jpg`, given the cover's shape (for
+   * Instagram's carousel), or `<id>-<n>-full.jpg` in its own shape (the other channels).
+   */
+  mediaUrl(postId: string, index = 0, ownShape = false) {
+    return `${this.publicApi()}/social-posting/media/${postId}${index ? `-${index}${ownShape ? '-full' : ''}` : ''}.jpg`;
+  }
 
   /** The service's own HTTP call, shared by the channel clients. */
   private readonly send: Call = (url, init, label) => this.call(url, init, label);
@@ -156,7 +166,7 @@ export class SocialPostingService implements OnApplicationBootstrap, OnApplicati
     return row
       ? {
           facebookEnabled: row.facebookEnabled, threadsEnabled: row.threadsEnabled, instagramEnabled: row.instagramEnabled, xEnabled: row.xEnabled, tiktokEnabled: row.tiktokEnabled,
-          tiktokMode: row.tiktokMode === 'DIRECT' ? 'DIRECT' : 'INBOX', times: cleanTimes(row.times), cooldownDays: row.cooldownDays, updatedBy: row.updatedBy,
+          tiktokMode: row.tiktokMode === 'DIRECT' ? 'DIRECT' : 'INBOX', times: cleanTimes(row.times), cooldownDays: row.cooldownDays, photosPerPost: row.photosPerPost, updatedBy: row.updatedBy,
         }
       : DEFAULTS;
   }
@@ -182,6 +192,7 @@ export class SocialPostingService implements OnApplicationBootstrap, OnApplicati
       tiktokMode: patch.tiktokMode ?? current.tiktokMode,
       times: patch.times ? cleanTimes(patch.times) : current.times,
       cooldownDays: patch.cooldownDays ?? current.cooldownDays,
+      photosPerPost: patch.photosPerPost ?? current.photosPerPost,
       updatedBy,
     };
     await this.prisma.socialSetting.upsert({ where: { id: 'singleton' }, create: { id: 'singleton', ...next }, update: next });
@@ -214,6 +225,25 @@ export class SocialPostingService implements OnApplicationBootstrap, OnApplicati
       headers: { Authorization: `Bearer ${this.fbToken}`, 'Content-Type': 'application/json' },
       ...(method === 'POST' ? { body: JSON.stringify(body) } : {}),
     }, `Facebook ${path}`);
+  }
+
+  /**
+   * Several pictures on the Page: each is uploaded unpublished, then one post carries them all with the text. A later picture refused for good
+   * is left out; the cover refused, or anything that may pass if tried again, fails the whole post.
+   */
+  private async publishFacebookAlbum(imageUrls: string[], caption: string): Promise<Posted> {
+    const uploaded: string[] = [];
+    let dropped = 0;
+    for (const [index, url] of imageUrls.entries()) {
+      const r = await this.fb(`${this.pageId}/photos`, { url, published: false });
+      if (r && r.status < 300 && r.data?.id) { uploaded.push(String(r.data.id)); continue; }
+      const failed = this.failure(r);
+      if (index === 0 || failed.transient) return failed;
+      dropped += 1;
+    }
+    const r = await this.fb(`${this.pageId}/feed`, { message: caption, attached_media: uploaded.map((media_fbid) => ({ media_fbid })) });
+    const id = r?.data?.id;
+    return r && r.status < 300 && id ? { ok: true, id: String(id), permalink: `https://www.facebook.com/${id}`, photos: uploaded.length, detail: leftOut(dropped) } : this.failure(r);
   }
 
   /** A photo post on the Page: the product's picture with the text as its caption. */
@@ -289,22 +319,11 @@ export class SocialPostingService implements OnApplicationBootstrap, OnApplicati
     return this.prisma.socialCredential.upsert({ where: { channel: 'THREADS' }, create: { channel: 'THREADS', ...data }, update: data });
   }
 
-  /** A photo post on Threads: make the item, wait until Threads has fetched the picture, then publish it. */
-  private async publishThreads(imageUrl: string, text: string): Promise<Posted> {
-    let login = await this.threadsLogin();
-    if (!login) return { ok: false, error: 'THREADS_ACCESS_TOKEN is not set on the server', transient: false };
-    if (!login.userId) {
-      await this.maintainThreadsLogin();
-      login = await this.threadsLogin();
-    }
-    if (!login?.userId) return { ok: false, error: 'The Threads account could not be identified from the token', transient: false };
-    const { token, userId } = login;
-
-    const made = await this.th(`${userId}/threads`, token, 'POST', { media_type: 'IMAGE', image_url: imageUrl, text });
+  /** Makes a Threads item and waits until Threads has fetched its picture: its own advice is to wait about half a minute. */
+  private async threadsContainer(userId: string, token: string, body: Record<string, string>): Promise<{ id: string } | Extract<Posted, { ok: false }>> {
+    const made = await this.th(`${userId}/threads`, token, 'POST', body);
     const creationId = made?.data?.id;
     if (!made || made.status >= 300 || !creationId) return this.failure(made);
-
-    // Threads fetches the picture before the item can be published; its own advice is to wait about half a minute.
     const waitUntil = Date.now() + Number(process.env.THREADS_PUBLISH_WAIT_MS || 60_000);
     for (;;) {
       const s = await this.th(String(creationId), token, 'GET', { fields: 'status,error_message' });
@@ -314,12 +333,39 @@ export class SocialPostingService implements OnApplicationBootstrap, OnApplicati
       if (Date.now() >= waitUntil) return { ok: false, error: 'Threads was still preparing the post; it will be tried again', transient: true };
       await sleep(Number(process.env.THREADS_POLL_MS || 3_000));
     }
+    return { id: String(creationId) };
+  }
 
-    const published = await this.th(`${userId}/threads_publish`, token, 'POST', { creation_id: String(creationId) });
+  /** A post on Threads: one picture, or a carousel of several, with the text. */
+  private async publishThreads(imageUrls: string[], text: string): Promise<Posted> {
+    let login = await this.threadsLogin();
+    if (!login) return { ok: false, error: 'THREADS_ACCESS_TOKEN is not set on the server', transient: false };
+    if (!login.userId) {
+      await this.maintainThreadsLogin();
+      login = await this.threadsLogin();
+    }
+    if (!login?.userId) return { ok: false, error: 'The Threads account could not be identified from the token', transient: false };
+    const { token, userId } = login;
+
+    const children: string[] = [];
+    let dropped = 0;
+    if (imageUrls.length > 1) {
+      for (const [index, url] of imageUrls.entries()) {
+        const child = await this.threadsContainer(userId, token, { media_type: 'IMAGE', image_url: url, is_carousel_item: 'true' });
+        if ('id' in child) children.push(child.id);
+        else if (index === 0 || child.transient) return child;
+        else dropped += 1;
+      }
+    }
+    const carousel = children.length > 1;
+    const top = await this.threadsContainer(userId, token, carousel ? { media_type: 'CAROUSEL', children: children.join(','), text } : { media_type: 'IMAGE', image_url: imageUrls[0], text });
+    if (!('id' in top)) return top;
+
+    const published = await this.th(`${userId}/threads_publish`, token, 'POST', { creation_id: top.id });
     const id = published?.data?.id;
     if (!published || published.status >= 300 || !id) return this.failure(published);
     const link = await this.th(String(id), token, 'GET', { fields: 'permalink' });
-    return { ok: true, id: String(id), permalink: link?.data?.permalink ? String(link.data.permalink) : undefined };
+    return { ok: true, id: String(id), permalink: link?.data?.permalink ? String(link.data.permalink) : undefined, photos: carousel ? children.length : 1, detail: leftOut(dropped) };
   }
 
   // Instagram, X and TikTok ---------------------------------------------------------------------------------------------
@@ -327,39 +373,61 @@ export class SocialPostingService implements OnApplicationBootstrap, OnApplicati
   /** A product photo as a JPEG the platforms accept. Instagram and TikTok fetch it from the API (mediaFor); X is sent the bytes. */
   private mediaCache = new Map<string, Buffer>();
   async mediaFor(file: string): Promise<Buffer> {
-    const id = /^([0-9a-f-]{36})\.jpg$/i.exec(file)?.[1];
-    if (!id) throw new NotFoundException();
-    const cached = this.mediaCache.get(id);
+    const asked = /^([0-9a-f-]{36})(?:-([1-9])(-full)?)?\.jpg$/i.exec(file);
+    if (!asked) throw new NotFoundException();
+    const [, id, n, ownShape] = asked;
+    const cached = this.mediaCache.get(file);
     if (cached) return cached;
-    const row = await this.prisma.socialPost.findUnique({ where: { id }, select: { imageUrl: true } });
-    if (!row?.imageUrl) throw new NotFoundException();
+    const row = await this.prisma.socialPost.findUnique({ where: { id }, select: { imageUrl: true, imageUrls: true } });
+    // Only a photo that is part of this post can be asked for.
+    const source = n ? row?.imageUrls?.[Number(n)] : row?.imageUrl;
+    if (!source) throw new NotFoundException();
     let jpeg: Buffer;
-    try { jpeg = await renditionFromUrl(row.imageUrl); } catch { throw new NotFoundException(); }
-    if (this.mediaCache.size >= 30) this.mediaCache.delete(this.mediaCache.keys().next().value as string);
-    this.mediaCache.set(id, jpeg);
+    try {
+      let frame: { width: number; height: number } | undefined;
+      if (n && !ownShape) {
+        const cover = await sharp(await this.mediaFor(`${id}.jpg`)).metadata();
+        frame = { width: cover.width!, height: cover.height! };
+      }
+      jpeg = await renditionFromUrl(source, fetch, frame);
+    } catch { throw new NotFoundException(); }
+    if (this.mediaCache.size >= 40) this.mediaCache.delete(this.mediaCache.keys().next().value as string);
+    this.mediaCache.set(file, jpeg);
     return jpeg;
   }
 
-  private async publishInstagram(postId: string, caption: string): Promise<Posted> {
-    const client = this.igShared();
-    return client ? client.publish(this.mediaUrl(postId), caption) : { ok: false, error: 'Instagram is not set up on the server (the Facebook Page settings, with the Instagram permissions).', transient: false };
+  /** The addresses a channel fetches a post's pictures from, cover first. */
+  private mediaUrls(postId: string, count: number, ownShape: boolean) {
+    return Array.from({ length: count }, (_, i) => this.mediaUrl(postId, i, ownShape));
   }
 
-  private async publishX(imageUrl: string, caption: string): Promise<Posted> {
+  private async publishInstagram(postId: string, count: number, caption: string): Promise<Posted> {
+    const client = this.igShared();
+    return client ? client.publish(this.mediaUrls(postId, count, false), caption) : { ok: false, error: 'Instagram is not set up on the server (the Facebook Page settings, with the Instagram permissions).', transient: false };
+  }
+
+  private async publishX(images: string[], caption: string): Promise<Posted> {
     const client = this.xClient();
     if (!client) return { ok: false, error: 'X is not set up on the server (X_API_KEY, X_API_SECRET, X_ACCESS_TOKEN, X_ACCESS_TOKEN_SECRET).', transient: false };
-    let jpeg: Buffer;
-    try { jpeg = await renditionFromUrl(imageUrl); } catch (error) { return { ok: false, error: `The picture could not be prepared: ${(error as Error).message}`, transient: true }; }
-    return client.publish(jpeg, caption);
+    const pictures: Buffer[] = [];
+    let unreadable = 0;
+    for (const [index, url] of images.entries()) {
+      try { pictures.push(await renditionFromUrl(url)); } catch (error) {
+        if (index === 0) return { ok: false, error: `The picture could not be prepared: ${(error as Error).message}`, transient: true };
+        unreadable += 1;
+      }
+    }
+    return client.publish(pictures, caption, unreadable);
   }
 
-  private async publishTikTok(postId: string, caption: string): Promise<Posted> {
+  private async publishTikTok(postId: string, count: number, caption: string): Promise<Posted> {
     const client = this.tiktok();
     if (!client) return { ok: false, error: 'TikTok is not set up on the server (TIKTOK_CLIENT_KEY, TIKTOK_CLIENT_SECRET).', transient: false };
     const access = await this.tiktokAccess();
     if ('error' in access) return { ok: false, error: access.error, transient: false };
     const { title, description } = splitTikTokCaption(caption);
-    return client.publishPhoto(access.token, { imageUrl: this.mediaUrl(postId), title, description, mode: (await this.getSettings()).tiktokMode, username: access.username });
+    const posted = await client.publishPhoto(access.token, { imageUrl: this.mediaUrls(postId, count, true), title, description, mode: (await this.getSettings()).tiktokMode, username: access.username });
+    return posted.ok ? { ...posted, photos: count } : posted;
   }
 
   // TikTok's login: connected from the portal, kept and renewed here. Its refresh token changes on every use, so two backend slots
@@ -421,13 +489,15 @@ export class SocialPostingService implements OnApplicationBootstrap, OnApplicati
     return { error: why };
   }
 
-  private publishTo(channel: Channel, imageUrl: string, caption: string, postId: string): Promise<Posted> {
+  private publishTo(channel: Channel, images: string[], caption: string, postId: string): Promise<Posted> {
+    const many = images.length > 1;
     switch (channel) {
-      case 'FACEBOOK': return this.publishFacebook(imageUrl, caption);
-      case 'THREADS': return this.publishThreads(imageUrl, caption);
-      case 'INSTAGRAM': return this.publishInstagram(postId, caption);
-      case 'X': return this.publishX(imageUrl, caption);
-      case 'TIKTOK': return this.publishTikTok(postId, caption);
+      // With one photo, Facebook and Threads are given the product photo's own address, as they always have been.
+      case 'FACEBOOK': return many ? this.publishFacebookAlbum(this.mediaUrls(postId, images.length, true), caption) : this.publishFacebook(images[0], caption);
+      case 'THREADS': return this.publishThreads(many ? this.mediaUrls(postId, images.length, true) : images, caption);
+      case 'INSTAGRAM': return this.publishInstagram(postId, images.length, caption);
+      case 'X': return this.publishX(images, caption);
+      case 'TIKTOK': return this.publishTikTok(postId, images.length, caption);
     }
   }
 
@@ -471,12 +541,12 @@ export class SocialPostingService implements OnApplicationBootstrap, OnApplicati
   async preview(productId?: string) {
     const now = new Date();
     const settings = await this.getSettings();
-    const out: Record<string, { product: { id: string; name: string; slug: string; imageUrl: string; brand: string | null } | null; caption: string | null }> = {};
+    const out: Record<string, { product: { id: string; name: string; slug: string; imageUrl: string; brand: string | null } | null; caption: string | null; photos: string[] }> = {};
     for (const channel of CHANNELS) {
       const product = await this.choose(channel, now, settings.cooldownDays, productId);
       out[channel] = product
-        ? { product: { id: product.id, name: product.name, slug: product.slug, imageUrl: product.imageUrl, brand: product.brand }, caption: await this.captionFor(channel, product, now) }
-        : { product: null, caption: null };
+        ? { product: { id: product.id, name: product.name, slug: product.slug, imageUrl: product.imageUrl, brand: product.brand }, caption: await this.captionFor(channel, product, now), photos: photosFor(channel, product, settings.photosPerPost) }
+        : { product: null, caption: null, photos: [] };
     }
     // The Facebook preview is also at the top level, as the screen first showed it.
     return { ...out.FACEBOOK, previews: out };
@@ -503,19 +573,27 @@ export class SocialPostingService implements OnApplicationBootstrap, OnApplicati
     const attempts = row.attempts + 1;
 
     let { productId: pid, productName, imageUrl, caption } = row;
+    // A retry sends what was chosen the first time, whatever the setting says now.
+    let images = row.imageUrls.length ? row.imageUrls : imageUrl ? [imageUrl] : [];
     if (!pid || !caption || !imageUrl) {
       const settings = await this.getSettings();
       const product = await this.choose(channel, now, settings.cooldownDays, productId);
       if (!product) {
         return this.prisma.socialPost.update({ where: { id }, data: { status: 'SKIPPED', detail: productId ? 'That product cannot be posted now (not in stock, no photo or no price)' : 'No product in stock with a photo that has not been posted recently', attempts } });
       }
-      pid = product.id; productName = product.name; imageUrl = product.imageUrl; caption = await this.captionFor(channel, product, now);
-      await this.prisma.socialPost.update({ where: { id }, data: { productId: pid, productName, productSlug: product.slug, imageUrl, caption } });
+      images = photosFor(channel, product, settings.photosPerPost);
+      pid = product.id; productName = product.name; imageUrl = images[0] ?? product.imageUrl; caption = await this.captionFor(channel, product, now);
+      await this.prisma.socialPost.update({ where: { id }, data: { productId: pid, productName, productSlug: product.slug, imageUrl, imageUrls: images, caption } });
     }
 
-    const posted = await this.publishTo(channel, imageUrl!, caption!, id);
+    // Several photos can take minutes to send. The post keeps saying it is in progress, so it is not taken for stuck and sent a second time.
+    const alive = setInterval(() => {
+      void this.prisma.socialPost.updateMany({ where: { id, status: 'PENDING' }, data: { status: 'PENDING' } }).catch(() => undefined);
+    }, HEARTBEAT_MS);
+    let posted: Posted;
+    try { posted = await this.publishTo(channel, images, caption!, id); } finally { clearInterval(alive); }
     if (posted.ok) {
-      return this.prisma.socialPost.update({ where: { id }, data: { status: 'POSTED', externalId: posted.id, permalink: posted.permalink ?? null, postedAt: new Date(), attempts, detail: posted.detail ?? null } });
+      return this.prisma.socialPost.update({ where: { id }, data: { status: 'POSTED', externalId: posted.id, permalink: posted.permalink ?? null, postedAt: new Date(), attempts, detail: posted.detail ?? null, photoCount: posted.photos ?? 1 } });
     }
     const retry = posted.transient && attempts < MAX_ATTEMPTS;
     if (!retry) this.logger.warn(`${channel} post of ${productName} failed: ${posted.error}`);
@@ -581,7 +659,14 @@ export class SocialPostingService implements OnApplicationBootstrap, OnApplicati
       return { status: 'FAILED', detail: why[channel] };
     }
     if (!socialPostingAllowed()) return { status: 'FAILED', detail: 'Posting is switched off on the server (SOCIAL_POSTING=false).' };
-    return this.runSlot(channel, `manual@${Date.now()}`, null, by, productId);
+    const sending = this.runSlot(channel, `manual@${Date.now()}`, null, by, productId);
+    let timer: NodeJS.Timeout | undefined;
+    const slow = new Promise<'slow'>((resolve) => { timer = setTimeout(() => resolve('slow'), postNowWaitMs()); });
+    const first = await Promise.race([sending, slow]).finally(() => clearTimeout(timer));
+    if (first !== 'slow') return first;
+    // Answer before the web server times out: an error on screen would invite a second press, and a second public post.
+    void sending.catch((error) => this.logger.warn(`${channel} Post now failed after replying: ${(error as Error).message}`));
+    return { status: 'PENDING', detail: 'Still sending. It will show under the recent posts when it is done; do not post it again.' };
   }
 
   /** Takes a post down from its channel. */
@@ -654,6 +739,7 @@ export class SocialPostingService implements OnApplicationBootstrap, OnApplicati
       allowed: socialPostingAllowed(),
       times: settings.times,
       cooldownDays: settings.cooldownDays,
+      photosPerPost: settings.photosPerPost,
       updatedBy: settings.updatedBy,
       today: todays,
       facebook: channel('FACEBOOK'),
