@@ -2,7 +2,8 @@ import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
   ArrayMinSize, IsArray, IsEmail, IsEnum, IsInt, IsNotEmpty, IsNumber, IsOptional,
-  IsString, Min, ValidateNested, MaxLength } from 'class-validator';
+  IsString, Min, ValidateNested, MaxLength, IsIn
+} from 'class-validator';
 import { OrderLineFulfillmentStatus, OrderLineFulfillmentType, OrderStatus, PriceTier } from '@prisma/client';
 
 export class CreateOrderLineDto {
@@ -122,6 +123,11 @@ export class UpdateOrderStatusDto {
   @IsString()
   @MaxLength(300)
   reason?: string;
+
+  @ApiPropertyOptional({ enum: ['MPESA', 'CASH', 'CARD', 'BANK_TRANSFER'], description: 'Marking Paid: how the balance was collected. MPESA (the till) if left out.' })
+  @IsOptional()
+  @IsIn(['MPESA', 'CASH', 'CARD', 'BANK_TRANSFER'])
+  paymentMethod?: string;
 }
 
 export class UpdateOrderLineFulfillmentDto {

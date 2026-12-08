@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, Injectable, NotFoundException, Optional, ForbiddenException } from '@nestjs/common';
 import { OrderLineFulfillmentStatus, OrderLineFulfillmentType, OrderStatus, PriceTier, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { InventoryService } from '../inventory/inventory.service';
@@ -305,8 +305,13 @@ export class OrderService {
     return { ...order, balance: Number(order.total) - Number(order.amountPaid), followUp: orderFollowUp(order), receipt: orderReceipt(order) };
   }
 
-  /** Moves an order along, refusing a jump the sequence does not allow. */
-  async setStatus(id: string, status: OrderStatus, notes?: string, reason?: string) {
+  /**
+   * Moves an order along, refusing a jump the sequence does not allow.
+   *
+   * `collect` is how the money came in and who says so, given only for someone allowed to record payments. An order is marked Paid
+   * once the money has been collected, so marking it records whatever was still to come in.
+   */
+  async setStatus(id: string, status: OrderStatus, notes?: string, reason?: string, collect?: { method: string; actor: string }) {
     const order = await this.findOne(id);
     if (order.status === status) return order;
 
@@ -316,6 +321,18 @@ export class OrderService {
           NEXT[order.status].join(', ') || 'nothing — this order is closed'
         }.`,
       );
+    }
+
+    // "Paid" is a statement about money, so it goes through recordPayment like any other: moving the label on its own left the
+    // customer showing as owing and the takings missing from the books.
+    const outstanding = Number(order.total) - Number(order.amountPaid);
+    if (status === 'PAID' && outstanding > 0.001) {
+      if (!collect) {
+        throw new ForbiddenException(`${order.orderNumber} still has ${outstanding.toLocaleString()} to come in: marking it paid needs permission to record payments.`);
+      }
+      await this.recordPayment(id, { amount: outstanding, method: collect.method }, collect.actor);
+      if (notes) await this.prisma.order.update({ where: { id }, data: { notes } });
+      return this.findOne(id);
     }
 
     // Cancelling or refunding puts the goods back; they never left the shop.

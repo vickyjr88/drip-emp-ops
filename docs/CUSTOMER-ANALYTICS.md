@@ -15,6 +15,7 @@ digits are compared; filler numbers such as 0700000000 match nobody).
 ## On the page
 
 - **At a glance (all time):** spent, last purchase, how often they come back, what they owe, goods still out on pickup.
+- **What they owe** is each purchase's total less the money recorded on it. Marking an order Paid records its balance as collected: **Paid by M-Pesa till** or **Paid by cash** on the order page.
 - **What they like:** sizes, brands, categories, how they buy and pay, which shop.
 - **All time / Day / Week / Month / Custom:** spent, purchases, items and money received, compared with the same stretch before; spend over
   time; every product bought with photo, sizes, quantity and amount (CSV download); and each order with its items.

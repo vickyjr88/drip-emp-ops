@@ -67,6 +67,7 @@ type SupplierInvoiceOption = { id: string; invoiceNumber: string; supplier?: { n
 type SupplierOption = { id: string; name: string };
 
 const METHODS = ['MPESA', 'CASH', 'CARD', 'BANK_TRANSFER'];
+const PAID_BY = [{ method: 'MPESA', label: 'M-Pesa till' }, { method: 'CASH', label: 'cash' }];
 
 function todayIso() {
   return new Date().toISOString().slice(0, 10);
@@ -204,7 +205,7 @@ export default function OrderDetailClient({ orderId }: { orderId: string }) {
     return `${order.customer.firstName} ${order.customer.lastName}`.trim();
   }, [order]);
 
-  async function onSetStatus(status: string) {
+  async function onSetStatus(status: string, paymentMethod?: string) {
     if (!token || !order) return;
     // Ending an order cannot be undone, so it is asked about, and why is kept for the sales report.
     let reason: string | undefined;
@@ -224,9 +225,10 @@ export default function OrderDetailClient({ orderId }: { orderId: string }) {
       reason = [answer.reason, answer.detail?.trim()].filter(Boolean).join(': ').slice(0, 300);
     }
     try {
-      const updated = await apiRequest<Order>(`/orders/${order.id}/status`, { method: 'PATCH', body: JSON.stringify({ status, ...(reason ? { reason } : {}) }) }, token);
-      setOrder(updated);
+      await apiRequest(`/orders/${order.id}/status`, { method: 'PATCH', body: JSON.stringify({ status, ...(reason ? { reason } : {}), ...(paymentMethod ? { paymentMethod } : {}) }) }, token);
       setFeedback(`${order.orderNumber} is now ${status}.`);
+      // Read it again: the balance, the payments and the receipt message change with it.
+      await load(token);
     } catch (error) {
       setErrorMessage(error);
     }
@@ -737,11 +739,18 @@ export default function OrderDetailClient({ orderId }: { orderId: string }) {
                 </div>
                 {canUpdate && nextStatuses.length > 0 ? (
                   <div className="portal-action-row" style={{ marginTop: 14 }}>
-                    {nextStatuses.map((status) => (
+                    {nextStatuses.map((status) => (status === 'PAID' && order.balance > 0 ? (
+                      // The money is already in when an order is marked Paid, so the one tap also records it: say which way it came.
+                      canPay ? PAID_BY.map((by) => (
+                        <button key={by.method} type="button" className="portal-inline-btn" onClick={() => void onSetStatus('PAID', by.method)}>
+                          Paid by {by.label}
+                        </button>
+                      )) : null
+                    ) : (
                       <button key={status} type="button" className="portal-inline-btn" onClick={() => void onSetStatus(status)}>
                         Mark {status.charAt(0) + status.slice(1).toLowerCase()}
                       </button>
-                    ))}
+                    )))}
                   </div>
                 ) : null}
               </CollapseCard>

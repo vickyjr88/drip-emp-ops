@@ -48,8 +48,10 @@ export class OrderController {
 
   @Patch(':id/status')
   @Permissions(buildPermissionKey('Order', 'update'))
-  setStatus(@Param('id') id: string, @Body() dto: UpdateOrderStatusDto) {
-    return this.service.setStatus(id, dto.status, dto.notes, dto.reason);
+  setStatus(@Param('id') id: string, @Body() dto: UpdateOrderStatusDto, @Req() request: any) {
+    const canCollect = (request?.user?.permissions ?? []).includes(buildPermissionKey('OrderPayment', 'create'));
+    const collect = canCollect ? { method: dto.paymentMethod ?? 'MPESA', actor: request.user.email || 'system' } : undefined;
+    return this.service.setStatus(id, dto.status, dto.notes, dto.reason, collect);
   }
 
   @Patch(':id/lines/:lineId/fulfillment')
