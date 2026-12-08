@@ -1,5 +1,7 @@
-import { Controller, Get, Post, Body, Param, Patch, Delete, Query } from '@nestjs/common';
+import { Controller, Get, Post, Body, Param, Patch, Delete, Query, Req } from '@nestjs/common';
 import { CustomerService } from './customer.service';
+import { CustomerAnalyticsService } from './customer-analytics.service';
+import { CustomerAnalyticsQueryDto } from './dto/customer-analytics-query.dto';
 import { CreateCustomerDto } from './dto/create-customer.dto';
 import { UpdateCustomerDto } from './dto/update-customer.dto';
 import { SetCustomerPortalAccessDto } from '../customer-portal/dto/customer-portal.dto';
@@ -12,7 +14,7 @@ import { buildPermissionKey } from '../auth/permissions/permission.util';
 @ApiTags('customers')
 @Controller('customers')
 export class CustomerController {
-  constructor(private readonly service: CustomerService) {}
+  constructor(private readonly service: CustomerService, private readonly analyticsService: CustomerAnalyticsService) {}
 
   @Post()
   @Permissions(buildPermissionKey('Customer', 'create'))
@@ -44,6 +46,14 @@ export class CustomerController {
   @Permissions(buildPermissionKey('Customer', 'read'))
   findOne(@Param('id') id: string) {
     return this.service.findOne(id);
+  }
+
+  /** What they have bought, over all time or a chosen period. Needs the right to see orders; profit also the right to see the books. */
+  @Get(':id/analytics')
+  @Permissions(buildPermissionKey('Customer', 'read'), buildPermissionKey('Order', 'read'))
+  analytics(@Param('id') id: string, @Query() query: CustomerAnalyticsQueryDto, @Req() request: any) {
+    const withMargin = (request?.user?.permissions ?? []).includes(buildPermissionKey('JournalEntry', 'read'));
+    return this.analyticsService.analytics(id, query, { withMargin });
   }
 
   @Patch(':id')

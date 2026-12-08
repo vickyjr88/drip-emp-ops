@@ -11,13 +11,13 @@
  */
 
 import Link from 'next/link';
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { EliteLayout } from '../../../components/elite-layout';
 import { PortalShell } from '../../components/portal-shell';
 import { usePortalDialog } from '../../components/portal-dialog';
 import { CollapseCard } from '../../components/collapse-card';
 import { RowActions } from '../../components/mobile-bits';
-import { ImageLightbox } from '../../components/image-lightbox';
+import { ItemThumb } from '../../components/item-thumb';
 import { FollowUp, FollowUpButton, FollowUpPreview } from '../../components/follow-up-button';
 import { useErrorState, useFeedbackState } from '../../components/notifications';
 import {
@@ -104,6 +104,9 @@ const NEXT_LINE_STATUS: Record<FulfillmentStatus, FulfillmentStatus | null> = {
   HANDED_TO_CUSTOMER: null,
 };
 
+/** Shillings without ".00": whole amounts are the rule here, and the cents only make a phone line wrap. */
+const wholeMoney = (value: string | number) => formatMoney(value).replace(/\.00$/, '');
+
 function lineImageUrl(line: OrderLine): string | null {
   const product = line.variant.product;
   return product.featuredImageUrl || product.imageUrls?.[0] || null;
@@ -129,7 +132,6 @@ export default function OrderDetailClient({ orderId }: { orderId: string }) {
 
   const [showPayment, setShowPayment] = useState(false);
   const [payment, setPayment] = useState({ amount: '', method: 'MPESA', reference: '' });
-  const [lightboxImage, setLightboxImage] = useState<{ src: string; alt: string } | null>(null);
 
   // Which line's "raise a supplier bill" panel is open, if any -- only one
   // at a time, directly under the line it's for rather than a modal, so the
@@ -472,7 +474,7 @@ export default function OrderDetailClient({ orderId }: { orderId: string }) {
               </article>
             ) : null}
 
-            <div className="portal-stats-grid">
+            <div className="portal-stats-grid order-stats">
               <article className="portal-card portal-stat-card">
                 <span>Total</span>
                 <strong>{formatMoney(order.total)}</strong>
@@ -491,91 +493,6 @@ export default function OrderDetailClient({ orderId }: { orderId: string }) {
               </article>
             </div>
 
-            <div className="portal-entity-grid-2">
-              <CollapseCard title="Customer" summary={customerFullName || order.customerName || 'Walk-in'} defaultOpen>
-                <div className="portal-info-list">
-                  <div className="portal-info-row">
-                    <span>Name</span>
-                    <strong>{customerFullName || order.customerName || 'Walk-in'}</strong>
-                  </div>
-                  <div className="portal-info-row">
-                    <span>Phone</span>
-                    <strong>{order.customer?.phone || order.customerPhone || '—'}</strong>
-                  </div>
-                  <div className="portal-info-row">
-                    <span>Email</span>
-                    <strong>{order.customer?.email || order.customerEmail || '—'}</strong>
-                  </div>
-                  <div className="portal-info-row">
-                    <span>Delivery Address</span>
-                    <strong>{order.shippingAddress || '—'}</strong>
-                  </div>
-                  {order.customer ? (
-                    <div className="portal-info-row">
-                      <span>Account</span>
-                      <Link href={`/portal/customers/${order.customer.id}`} className="portal-inline-btn">
-                        View Customer
-                      </Link>
-                    </div>
-                  ) : null}
-                </div>
-              </CollapseCard>
-
-              <CollapseCard title="Order" summary={`${order.channel.replace('_', ' ')} · ${order.store.code}`}>
-                <div className="portal-info-list">
-                  <div className="portal-info-row">
-                    <span>Store</span>
-                    <strong>{order.store.name} ({order.store.code})</strong>
-                  </div>
-                  <div className="portal-info-row">
-                    <span>Channel</span>
-                    <strong>{order.channel.replace('_', ' ')}</strong>
-                  </div>
-                  <div className="portal-info-row">
-                    <span>Placed</span>
-                    <strong>{formatDateTime(order.placedAt)}</strong>
-                  </div>
-                  <div className="portal-info-row">
-                    <span>Created By</span>
-                    <strong>{order.createdBy}</strong>
-                  </div>
-                  {order.fulfilledAt ? (
-                    <div className="portal-info-row">
-                      <span>Fulfilled</span>
-                      <strong>{formatDateTime(order.fulfilledAt)}</strong>
-                    </div>
-                  ) : null}
-                  {order.cancelledAt ? (
-                    <div className="portal-info-row">
-                      <span>Cancelled</span>
-                      <strong>{formatDateTime(order.cancelledAt)}</strong>
-                    </div>
-                  ) : null}
-                  {order.closeReason ? (
-                    <div className="portal-info-row">
-                      <span>{order.status === 'REFUNDED' ? 'Refund reason' : 'Cancel reason'}</span>
-                      <strong>{order.closeReason}</strong>
-                    </div>
-                  ) : null}
-                  {order.notes ? (
-                    <div className="portal-info-row">
-                      <span>Notes</span>
-                      <strong>{order.notes}</strong>
-                    </div>
-                  ) : null}
-                </div>
-                {canUpdate && nextStatuses.length > 0 ? (
-                  <div className="portal-action-row" style={{ marginTop: 14 }}>
-                    {nextStatuses.map((status) => (
-                      <button key={status} type="button" className="portal-inline-btn" onClick={() => void onSetStatus(status)}>
-                        Mark {status.charAt(0) + status.slice(1).toLowerCase()}
-                      </button>
-                    ))}
-                  </div>
-                ) : null}
-              </CollapseCard>
-            </div>
-
             <CollapseCard title="Items" summary={`${order.lines.length}`} defaultOpen>
               <div className="portal-card-header-row">
                 {canPay && order.balance > 0 ? (
@@ -585,80 +502,55 @@ export default function OrderDetailClient({ orderId }: { orderId: string }) {
                 ) : null}
               </div>
 
-              <div className="portal-table-wrap">
-                <table className="portal-data-table is-doc is-stack">
-                  <thead>
-                    <tr>
-                      <th />
-                      <th>Item</th><th>Fulfillment</th><th>Supplier</th><th>Qty</th><th>Unit</th><th>Total</th><th />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {order.lines.map((line) => {
-                      const next = line.fulfillmentStatus ? NEXT_LINE_STATUS[line.fulfillmentStatus] : null;
-                      const imageUrl = lineImageUrl(line);
-                      return (
-                        <Fragment key={line.id}>
-                        <tr>
-                          <td className="m-hide">
-                            {imageUrl ? (
-                              <div
-                                className="portal-list-thumb is-clickable"
-                                onClick={() => setLightboxImage({ src: imageUrl, alt: line.description })}
-                              >
-                                <img src={imageUrl} alt="" loading="lazy" />
-                              </div>
-                            ) : (
-                              <div className="portal-list-thumb is-empty" aria-hidden="true">
-                                <span>{(line.variant.product.name || '?').trim().charAt(0).toUpperCase()}</span>
-                              </div>
-                            )}
-                          </td>
-                          <td className="is-title">
-                            {line.description}
-                            <div className="portal-muted">{line.variant.sku}</div>
-                          </td>
-                          <td data-label="Fulfillment">
-                            {line.fulfillmentType === 'SUPPLIER_ORDER' && line.fulfillmentStatus ? (
-                              <span className={`portal-chip${line.fulfillmentStatus === 'HANDED_TO_CUSTOMER' ? ' is-muted' : ' is-danger'}`}>
-                                {LINE_STATUS_LABEL[line.fulfillmentStatus]}
-                              </span>
-                            ) : (
-                              <span className="portal-chip is-muted">On shelf</span>
-                            )}
-                          </td>
-                          <td data-label="Supplier" className={line.supplierInvoice ? '' : 'm-hide'}>
-                            {line.supplierInvoice ? (
-                              <>
-                                {/* Links to the supplier's account page --
-                                    there is no separate per-invoice detail
-                                    route; every invoice for a supplier is
-                                    listed and actioned from their own page. */}
-                                <Link href={`/portal/accounting/payable/${line.supplierInvoice.supplier.id}`}>
-                                  {line.supplierInvoice.supplier.name}
-                                </Link>
-                                <div className="portal-muted">
-                                  {line.supplierInvoice.invoiceNumber} · {line.supplierInvoice.status}
-                                </div>
-                              </>
-                            ) : (
-                              <span className="portal-muted">—</span>
-                            )}
-                          </td>
-                          <td data-label="Qty">{line.quantity}</td>
-                          <td data-label="Unit price">{formatMoney(line.unitPrice)}</td>
-                          <td data-label="Line total">{formatMoney(line.lineTotal)}</td>
-                          <td className="is-actions">
-                            {canUpdate && next ? (
-                              <button type="button" className="portal-inline-btn" onClick={() => void onAdvanceLineFulfillment(line)}>
-                                Mark {LINE_STATUS_LABEL[next]}
-                              </button>
-                            ) : null}
-                          </td>
-                        </tr>
-                        {sourcingLineId === line.id ? (
-                          <tr>
-                          <td colSpan={8}>
+              <ul className="items">
+                {order.lines.map((line) => {
+                  const next = line.fulfillmentStatus ? NEXT_LINE_STATUS[line.fulfillmentStatus] : null;
+                  const name = line.variant.product.name;
+                  const list = Number(line.listPrice ?? 0);
+                  const reduced = list > Number(line.unitPrice);
+                  return (
+                    <li key={line.id} className="item">
+                      <ItemThumb src={lineImageUrl(line)} name={name} />
+                      <div className="item-main">
+                        <strong className="item-name">{name}</strong>
+                        <span className="item-sub">{[line.variant.name, line.variant.product.brand].filter(Boolean).join(' · ')}</span>
+                        <span className="item-sub">{line.variant.sku}</span>
+                        <span className="item-tags">
+                          {line.fulfillmentType === 'SUPPLIER_ORDER' && line.fulfillmentStatus ? (
+                            <span className={`portal-chip${line.fulfillmentStatus === 'HANDED_TO_CUSTOMER' ? ' is-muted' : ' is-danger'}`}>
+                              {LINE_STATUS_LABEL[line.fulfillmentStatus]}
+                            </span>
+                          ) : (
+                            <span className="portal-chip is-muted">On shelf</span>
+                          )}
+                          {line.supplierInvoice ? (
+                            <>
+                              {/* Links to the supplier's account page -- there is no separate per-invoice detail route; every
+                                  invoice for a supplier is listed and actioned from their own page. */}
+                              <Link href={`/portal/accounting/payable/${line.supplierInvoice.supplier.id}`}>
+                                {line.supplierInvoice.supplier.name}
+                              </Link>
+                              <span className="portal-muted">{line.supplierInvoice.invoiceNumber} · {line.supplierInvoice.status}</span>
+                            </>
+                          ) : null}
+                        </span>
+                      </div>
+                      <div className="item-money">
+                        <span className="item-sub">
+                          {line.quantity} × {reduced ? <><s>{wholeMoney(list)}</s> </> : null}{wholeMoney(line.unitPrice)}
+                          {Number(line.discount) > 0 ? ` · less ${wholeMoney(line.discount)}` : ''}
+                        </span>
+                        <strong>{wholeMoney(line.lineTotal)}</strong>
+                      </div>
+                      {canUpdate && next ? (
+                        <div className="item-actions">
+                          <button type="button" className="portal-inline-btn" onClick={() => void onAdvanceLineFulfillment(line)}>
+                            Mark {LINE_STATUS_LABEL[next]}
+                          </button>
+                        </div>
+                      ) : null}
+                      {sourcingLineId === line.id ? (
+                        <div className="item-extra">
                             <div className="portal-entity-form" style={{ margin: '4px 0' }}>
                               <h3 style={{ margin: '0 0 4px' }}>Order &quot;{line.description}&quot; from a supplier</h3>
                               {sourcingError ? <p className="portal-error" style={{ margin: '0 0 8px' }}>{sourcingError}</p> : null}
@@ -749,34 +641,18 @@ export default function OrderDetailClient({ orderId }: { orderId: string }) {
                                 <button type="button" className="portal-ghost-btn" onClick={closeSourcingPanel}>Cancel</button>
                               </div>
                             </div>
-                          </td>
-                        </tr>
-                        ) : null}
-                        </Fragment>
-                      );
-                    })}
-                    <tr>
-                      <td colSpan={6}><strong>Subtotal</strong></td>
-                      <td colSpan={2}>{formatMoney(order.subtotal)}</td>
-                    </tr>
-                    {Number(order.discount) > 0 ? (
-                      <tr>
-                        <td colSpan={6}><strong>Discount</strong></td>
-                        <td colSpan={2}>-{formatMoney(order.discount)}</td>
-                      </tr>
-                    ) : null}
-                    {Number(order.shipping) > 0 ? (
-                      <tr>
-                        <td colSpan={6}><strong>Shipping</strong></td>
-                        <td colSpan={2}>{formatMoney(order.shipping)}</td>
-                      </tr>
-                    ) : null}
-                    <tr className="is-total">
-                      <td colSpan={6}><strong>Total</strong></td>
-                      <td colSpan={2}><strong>{formatMoney(order.total)}</strong></td>
-                    </tr>
-                  </tbody>
-                </table>
+                        </div>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+              <div className="item-totals">
+                <div><span>Subtotal ({order.lines.reduce((n, line) => n + line.quantity, 0)} item{order.lines.reduce((n, line) => n + line.quantity, 0) === 1 ? '' : 's'})</span><span>{wholeMoney(order.subtotal)}</span></div>
+                {Number(order.discount) > 0 ? <div><span>Discount</span><span>-{wholeMoney(order.discount)}</span></div> : null}
+                {Number(order.shipping) > 0 ? <div><span>Shipping</span><span>{wholeMoney(order.shipping)}</span></div> : null}
+                {Number(order.taxAmount) > 0 ? <div><span>Tax</span><span>{wholeMoney(order.taxAmount)}</span></div> : null}
+                <div className="is-total"><span>Total</span><span>{wholeMoney(order.total)}</span></div>
               </div>
               {order.lines.some((line) => line.fulfillmentStatus === 'AWAITING_SUPPLIER') ? (
                 <p className="portal-muted" style={{ marginTop: 8 }}>
@@ -785,6 +661,91 @@ export default function OrderDetailClient({ orderId }: { orderId: string }) {
                 </p>
               ) : null}
             </CollapseCard>
+
+            <div className="portal-entity-grid-2">
+              <CollapseCard title="Customer" summary={customerFullName || order.customerName || 'Walk-in'} defaultOpen>
+                <div className="portal-info-list">
+                  <div className="portal-info-row">
+                    <span>Name</span>
+                    <strong>{customerFullName || order.customerName || 'Walk-in'}</strong>
+                  </div>
+                  <div className="portal-info-row">
+                    <span>Phone</span>
+                    <strong>{order.customer?.phone || order.customerPhone || '—'}</strong>
+                  </div>
+                  <div className="portal-info-row">
+                    <span>Email</span>
+                    <strong>{order.customer?.email || order.customerEmail || '—'}</strong>
+                  </div>
+                  <div className="portal-info-row">
+                    <span>Delivery Address</span>
+                    <strong>{order.shippingAddress || '—'}</strong>
+                  </div>
+                  {order.customer ? (
+                    <div className="portal-info-row">
+                      <span>Account</span>
+                      <Link href={`/portal/customers/${order.customer.id}`} className="portal-inline-btn">
+                        View Customer
+                      </Link>
+                    </div>
+                  ) : null}
+                </div>
+              </CollapseCard>
+
+              <CollapseCard title="Order" summary={`${order.channel.replace('_', ' ')} · ${order.store.code}`}>
+                <div className="portal-info-list">
+                  <div className="portal-info-row">
+                    <span>Store</span>
+                    <strong>{order.store.name} ({order.store.code})</strong>
+                  </div>
+                  <div className="portal-info-row">
+                    <span>Channel</span>
+                    <strong>{order.channel.replace('_', ' ')}</strong>
+                  </div>
+                  <div className="portal-info-row">
+                    <span>Placed</span>
+                    <strong>{formatDateTime(order.placedAt)}</strong>
+                  </div>
+                  <div className="portal-info-row">
+                    <span>Created By</span>
+                    <strong>{order.createdBy}</strong>
+                  </div>
+                  {order.fulfilledAt ? (
+                    <div className="portal-info-row">
+                      <span>Fulfilled</span>
+                      <strong>{formatDateTime(order.fulfilledAt)}</strong>
+                    </div>
+                  ) : null}
+                  {order.cancelledAt ? (
+                    <div className="portal-info-row">
+                      <span>Cancelled</span>
+                      <strong>{formatDateTime(order.cancelledAt)}</strong>
+                    </div>
+                  ) : null}
+                  {order.closeReason ? (
+                    <div className="portal-info-row">
+                      <span>{order.status === 'REFUNDED' ? 'Refund reason' : 'Cancel reason'}</span>
+                      <strong>{order.closeReason}</strong>
+                    </div>
+                  ) : null}
+                  {order.notes ? (
+                    <div className="portal-info-row">
+                      <span>Notes</span>
+                      <strong>{order.notes}</strong>
+                    </div>
+                  ) : null}
+                </div>
+                {canUpdate && nextStatuses.length > 0 ? (
+                  <div className="portal-action-row" style={{ marginTop: 14 }}>
+                    {nextStatuses.map((status) => (
+                      <button key={status} type="button" className="portal-inline-btn" onClick={() => void onSetStatus(status)}>
+                        Mark {status.charAt(0) + status.slice(1).toLowerCase()}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </CollapseCard>
+            </div>
 
             {canPay && order.balance > 0 && !showPayment ? (
               <>
@@ -854,9 +815,6 @@ export default function OrderDetailClient({ orderId }: { orderId: string }) {
           </PortalShell>
         </section>
       </main>
-      {lightboxImage ? (
-        <ImageLightbox src={lightboxImage.src} alt={lightboxImage.alt} onClose={() => setLightboxImage(null)} />
-      ) : null}
     </EliteLayout>
   );
 }

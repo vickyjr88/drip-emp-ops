@@ -1,0 +1,20 @@
+/* The customer's buying, on their page. The period bar, tiles and chart are the sales report's; the item rows are components/items.css. */
+.ci-period-tiles { margin: 14px 0; }
+.ci-chart h3, .ci-head h3 { margin: 18px 0 10px; font-size: 15px; }
+.ci-head { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+.ci-more { margin-top: 12px; }
+.ci-visit { padding: 12px 0; border-bottom: 1px solid var(--eef-border); }
+.ci-visit header { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; }
+.ci-visit header > div:first-child { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ci-visit-money { display: flex; flex-direction: column; gap: 4px; align-items: flex-end; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ci-owing { font-size: 12px; font-weight: 700; color: #a4161a; }
+.ci-visit ul { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.ci-visit li { display: flex; gap: 10px; align-items: center; font-size: 13.5px; }
+.ci-visit li .item-main { flex: 1 1 0; gap: 1px; }
+.ci-line-amount { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ci-visit.is-not-bought ul { opacity: 0.65; }
+
+@media (max-width: 760px) {
+  .srp-seg button { font-size: 12px; }
+}
+.srp-bar + .srp-title { margin-top: 18px !important; }

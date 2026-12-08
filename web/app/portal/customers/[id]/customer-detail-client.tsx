@@ -8,7 +8,8 @@ import { PortalShell } from '../../components/portal-shell';
 import { CollapseCard } from '../../components/collapse-card';
 import { TierTag, type Tier } from '../../components/customer-picker';
 import { realEmail } from '../../../lib/contact-email';
-import { formatDateTime, formatMoney } from '../../accounting/lib';
+import { formatDateTime } from '../../accounting/lib';
+import { CustomerInsights } from './customer-insights';
 
 type Customer = {
   id: string;
@@ -26,18 +27,6 @@ type Customer = {
 
 
 
-
-type CustomerOrder = {
-  id: string;
-  orderNumber: string;
-  status: string;
-  total: string | number;
-  amountPaid: string | number;
-  placedAt: string;
-  store?: { name: string } | null;
-};
-
-type OrderPage = { items: CustomerOrder[] };
 
 type CustomerDocument = {
   id: string;
@@ -101,6 +90,12 @@ function hasPermission(profile: AuthProfile | null | undefined, permission: stri
   return Boolean(profile.permissions?.includes(permission));
 }
 
+/** The number as WhatsApp wants it: a local number (07..., 01... or bare nine digits) gets Kenya's code, one written with a code keeps it. */
+function whatsappNumber(phone: string) {
+  const digits = phone.replace(/\D/g, '');
+  return digits.startsWith('0') || digits.length === 9 ? `254${digits.slice(-9)}` : digits;
+}
+
 export default function CustomerDetailClient({ customerId }: { customerId: string }) {
   const [initialized, setInitialized] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -110,7 +105,6 @@ export default function CustomerDetailClient({ customerId }: { customerId: strin
   const [token, setToken] = useState<string | null>(null);
   const [profile, setProfile] = useState<AuthProfile | null>(null);
   const [customer, setCustomer] = useState<Customer | null>(null);
-  const [orders, setOrders] = useState<CustomerOrder[]>([]);
   const [documents, setDocuments] = useState<CustomerDocument[]>([]);
   const [showPortalForm, setShowPortalForm] = useState(false);
   const [portalPassword, setPortalPassword] = useState('');
@@ -132,15 +126,8 @@ export default function CustomerDetailClient({ customerId }: { customerId: strin
       // endpoints went with the property business, and their permissions went
       // with them, so hasPermission was returning false and the screen quietly
       // rendered three empty cards.
-      const [nextCustomer, nextOrders, nextDocuments] = await Promise.all([
+      const [nextCustomer, nextDocuments] = await Promise.all([
         apiRequest<Customer>(`/customers/${customerId}`, { method: 'GET' }, authToken),
-        hasPermission(nextProfile, 'order.read')
-          ? apiRequest<OrderPage>(
-              `/orders?customerId=${customerId}&take=100`,
-              { method: 'GET' },
-              authToken,
-            )
-          : Promise.resolve({ items: [] as CustomerOrder[] }),
         hasPermission(nextProfile, 'customer-document.read')
           ? apiRequest<{ items: CustomerDocument[] }>(
               `/customer-documents?customerId=${customerId}&take=200`,
@@ -152,7 +139,6 @@ export default function CustomerDetailClient({ customerId }: { customerId: strin
 
       setProfile(nextProfile);
       setCustomer(nextCustomer);
-      setOrders(Array.isArray(nextOrders) ? nextOrders : nextOrders.items || []);
       setDocuments(nextDocuments);
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'Unable to load customer details.');
@@ -322,7 +308,7 @@ export default function CustomerDetailClient({ customerId }: { customerId: strin
           <PortalShell
             active="customers"
             pageTitle={`${customer.firstName} ${customer.lastName}`}
-            pageSubtitle="Contact details, orders and documents"
+            pageSubtitle="What they buy, contact details and documents"
             email={profile.email}
             roleLabel={roleLabel}
             permissionCount={profile.permissions?.length || 0}
@@ -331,8 +317,11 @@ export default function CustomerDetailClient({ customerId }: { customerId: strin
           >
           <div className="portal-detail-header" style={{ marginBottom: 0, paddingBottom: 0, border: 0 }}>
             <div className="portal-detail-meta">
-              <span>{orders.length} order{orders.length === 1 ? '' : 's'}</span>
-              <span>{documents.length} document{documents.length === 1 ? '' : 's'}</span>
+              <span><a href={`tel:${customer.phone.replace(/\s/g, '')}`}>{customer.phone}</a></span>
+              {customer.phone.replace(/\D/g, '').length >= 9 ? (
+                <span><a href={`https://wa.me/${whatsappNumber(customer.phone)}`} target="_blank" rel="noopener noreferrer">WhatsApp</a></span>
+              ) : null}
+              {customer.priceTier && customer.priceTier !== 'RETAIL' ? <span>{customer.priceTier === 'RESELLER' ? 'Reseller' : 'Wholesale'}</span> : null}
             </div>
             <div className="portal-detail-header-actions">
               {canCreateOrder ? (
@@ -353,6 +342,10 @@ export default function CustomerDetailClient({ customerId }: { customerId: strin
 
 
           <div className="portal-stack-grid">
+            {hasPermission(profile, 'order.read') ? (
+              <CustomerInsights customerId={customer.id} token={token} customerName={`${customer.firstName} ${customer.lastName}`} />
+            ) : null}
+
             <div className="portal-detail-grid">
               <CollapseCard title="Contact & Identity" summary={customer.phone} defaultOpen>
                 <div className="portal-info-list">
@@ -459,42 +452,6 @@ export default function CustomerDetailClient({ customerId }: { customerId: strin
                     </button>
                   </div>
                 ) : null}
-              </CollapseCard>
-
-            </div>
-
-            <div className="portal-section-grid">
-              <CollapseCard title="Orders" summary={`${orders.length}`} defaultOpen>
-                <div className="portal-list-stack">
-                  {orders.length === 0 ? (
-                    <div className="portal-empty-state">
-                      No orders for this customer yet. Walk-in sales are not tied to a customer
-                      record.
-                    </div>
-                  ) : (
-                    orders.map((order) => (
-                      <div key={order.id} className="portal-list-row">
-                        <div>
-                          <strong>{order.orderNumber}</strong>
-                          <p className="portal-muted" style={{ margin: '2px 0 0' }}>
-                            {order.store?.name || 'Store not set'} · {formatDateTime(order.placedAt)}
-                          </p>
-                        </div>
-                        <div className="portal-list-meta">
-                          <span>{formatMoney(order.total)}</span>
-                          {/* What is still owed matters more than the status word:
-                              it is the reason to ring them. */}
-                          <span className="portal-muted">
-                            {Number(order.total) - Number(order.amountPaid) > 0
-                              ? `${formatMoney(Number(order.total) - Number(order.amountPaid))} owing`
-                              : 'Paid in full'}
-                          </span>
-                        </div>
-                        <span>{order.status}</span>
-                      </div>
-                    ))
-                  )}
-                </div>
               </CollapseCard>
 
             </div>

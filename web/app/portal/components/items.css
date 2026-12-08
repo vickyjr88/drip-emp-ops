@@ -1,0 +1,34 @@
+/* An itemised list: photo, what it is, what it cost. Used on the order page and the customer page. */
+.item-thumb { flex: 0 0 auto; width: 76px; height: 76px; padding: 0; border: 1px solid var(--eef-border); border-radius: 8px; overflow: hidden; background: #f4f5f5; cursor: zoom-in; }
+.item-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.item-thumb.is-small { width: 48px; height: 48px; border-radius: 6px; }
+.item-thumb.is-empty { display: inline-flex; align-items: center; justify-content: center; cursor: default; font: 700 22px 'Libre Caslon Text', serif; color: #8b8f8f; }
+.item-thumb.is-small.is-empty { font-size: 16px; }
+
+.items { list-style: none; margin: 0; padding: 0; }
+.item { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: flex-start; padding: 12px 0; border-bottom: 1px solid #eef0f0; }
+.item:first-child { padding-top: 4px; }
+.item-main { flex: 1 1 200px; min-width: 0; display: flex; flex-direction: column; gap: 3px; overflow-wrap: anywhere; }
+.item-name { font-size: 15px; line-height: 1.3; }
+.item-sub { font-size: 13px; color: #5a5c5c; }
+.item-tags { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 2px; font-size: 13px; }
+.item-money { margin-left: auto; text-align: right; display: flex; flex-direction: column; gap: 3px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.item-money s { color: #8b8f8f; }
+.item-actions { flex: 1 0 100%; display: flex; justify-content: flex-end; }
+.item-extra { flex: 1 0 100%; min-width: 0; }
+.item-totals { margin: 12px 0 0 auto; max-width: 320px; display: flex; flex-direction: column; gap: 6px; font-variant-numeric: tabular-nums; }
+.item-totals div { display: flex; justify-content: space-between; gap: 16px; }
+.item-totals div.is-total { border-top: 1px solid #1a1c1c; padding-top: 6px; font-weight: 700; font-size: 1.05rem; }
+
+@media (max-width: 760px) {
+  .item { gap: 6px 10px; }
+  .item-thumb { width: 64px; height: 64px; }
+  .item-main { flex-basis: calc(100% - 80px); }
+  /* Quantity and price sit under the name, in line with it, so a long name has the full width. */
+  .item-money { margin-left: 74px; flex: 1 1 calc(100% - 74px); min-width: 0; flex-flow: row wrap; justify-content: space-between; align-items: baseline; text-align: left; white-space: normal; }
+  .item-money strong { margin-left: auto; white-space: nowrap; }
+  .item-totals { max-width: none; }
+}
+
+/* The order page's four figures: the label over the amount, not run into it. */
+.order-stats .portal-stat-card { display: flex; flex-direction: column; gap: 4px; }
