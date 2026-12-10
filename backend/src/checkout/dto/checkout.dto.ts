@@ -1,7 +1,7 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Transform, Type } from 'class-transformer';
 import {
-  ArrayMinSize, IsArray, IsEmail, IsInt, IsNotEmpty, IsOptional, IsString, Matches, Min, MinLength, ValidateNested,
+  ArrayMinSize, IsArray, IsEmail, IsInt, IsNotEmpty, IsOptional, IsString, Matches, Min, MinLength, ValidateNested, MaxLength,
 } from 'class-validator';
 import { IsValidPhoneNumber } from '../../common/phone.util';
 
@@ -70,6 +70,12 @@ export class CheckoutDto {
   @MinLength(8)
   password?: string;
 
+  @ApiPropertyOptional({ description: 'A discount voucher code. What it is worth comes from the server, never from the request.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  voucherCode?: string;
+
   @ApiPropertyOptional({ description: 'Which shop fulfils this. Defaults to the first active store.' })
   @IsOptional()
   @IsString()
@@ -106,4 +112,12 @@ export class CustomerSignupDto {
   @IsString()
   @MinLength(8)
   password!: string;
+}
+
+export class CheckVoucherDto {
+  @ApiProperty({ example: 'JAMHURI500' })
+  @IsString()
+  @IsNotEmpty()
+  @MaxLength(40)
+  code!: string;
 }

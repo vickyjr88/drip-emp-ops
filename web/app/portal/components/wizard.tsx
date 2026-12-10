@@ -122,9 +122,11 @@ export function Wizard({
           {step > 0
             ? <button type="button" className="portal-ghost-btn" onClick={() => show(step - 1)}>Back</button>
             : onCancel ? <button type="button" className="portal-ghost-btn" onClick={onCancel}>{cancelLabel}</button> : <span />}
+          {/* Two separate buttons (hence the keys). Without them React turns Next into the submit button in the middle of the tap on the
+              step before the last, and the browser then submits the form: the order was saved before anyone saw its summary. */}
           {isLast
-            ? <button type="submit" className="portal-primary-btn" disabled={saving || submitDisabled}>{saving ? 'Saving...' : submitLabel}</button>
-            : <button type="button" className="portal-primary-btn" onClick={next}>Next</button>}
+            ? <button key="save" type="submit" className="portal-primary-btn" disabled={saving || submitDisabled}>{saving ? 'Saving...' : submitLabel}</button>
+            : <button key="next" type="button" className="portal-primary-btn" onClick={(event) => { event.preventDefault(); next(); }}>Next</button>}
         </div>
       </>
     ),

@@ -26,6 +26,8 @@ import { useCart } from '../lib/cart';
 import { useCustomerAuth } from '../lib/customer-auth';
 import { fetchProduct, formatKes } from '../lib/shop';
 import { useEnquiryContact } from '../lib/use-enquiry-contact';
+import { Voucher, checkVoucher, fetchCurrentVoucher } from '../lib/voucher';
+import '../components/voucher.css';
 import { readCapturedAttribution } from '../lib/use-capture-referral';
 import { getSessionId, recordEvent } from '../lib/first-party';
 import { trackInitiateCheckout as trackMetaCheckout } from '../lib/meta-pixel';
@@ -54,6 +56,36 @@ export function CartClient() {
     firstName: '', lastName: '', email: '', phone: '', shippingAddress: '', password: '',
   });
   const formRef = useRef<HTMLFormElement>(null);
+
+  // A voucher code: what it is worth comes from the server, and placing the order checks it again.
+  const [voucher, setVoucher] = useState<Voucher | null>(null);
+  const [voucherInput, setVoucherInput] = useState('');
+  const [voucherError, setVoucherError] = useState<string | null>(null);
+  const [checkingVoucher, setCheckingVoucher] = useState(false);
+  const [running, setRunning] = useState<Voucher | null>(null);
+
+  useEffect(() => { void fetchCurrentVoucher().then(setRunning); }, []);
+
+  async function applyCode(code: string) {
+    if (!code.trim()) return;
+    setCheckingVoucher(true);
+    setVoucherError(null);
+    try {
+      setVoucher(await checkVoucher(code, auth.token));
+      setVoucherInput('');
+    } catch (caught) {
+      setVoucher(null);
+      setVoucherError(caught instanceof Error ? caught.message : 'Could not check that code.');
+    } finally {
+      setCheckingVoucher(false);
+    }
+  }
+
+  // Signing in can change the answer (trade accounts cannot use a code), so ask again.
+  useEffect(() => {
+    if (voucher && auth.token) void applyCode(voucher.code);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auth.token]);
 
   // Prefills from the signed-in customer so a returning buyer does not retype
   // what we already hold. Only fills blanks, so anything typed already wins.
@@ -133,7 +165,8 @@ export function CartClient() {
     (sum, line) => sum + displayPrice(line.designToken ? null : line.variantId, line.priceKes) * line.quantity,
     0,
   );
-  const total = subtotal + shipping;
+  const voucherOff = voucher ? Math.min(voucher.amountKes, subtotal) : 0;
+  const total = subtotal - voucherOff + shipping;
 
   // Opening the cart is the step between "added" and "pressed Pay": recording it shows whether carts are never opened or opened and left,
   // and tells the ad platforms a shopper reached checkout. Once per visit to this page, and only for a cart with something in it.
@@ -215,6 +248,7 @@ export function CartClient() {
     }
     lines.push('');
     lines.push(`Subtotal: ${formatKes(subtotal)}`);
+    if (voucher && voucherOff > 0) lines.push(`Voucher code: ${voucher.code} (-${formatKes(voucherOff)})`);
     lines.push(`Delivery: ${deliver ? 'To arrange (billed separately)' : 'Collection at shop'}`);
     lines.push(`Total: ${formatKes(total)}`);
     lines.push('');
@@ -348,6 +382,8 @@ export function CartClient() {
           email: form.email.trim() || undefined,
           phone: form.phone,
           shippingAddress: deliver ? form.shippingAddress : undefined,
+          // A code typed but not applied is sent too, so it is never silently lost.
+          voucherCode: voucher?.code ?? (voucherInput.trim() || undefined),
           password: wantAccount && form.password ? form.password : undefined,
           sessionId: getSessionId() ?? undefined,
           referralCode: attribution?.type === 'reseller' ? attribution.code : undefined,
@@ -453,6 +489,7 @@ export function CartClient() {
 
             <dl className="de-summary">
               <div><dt>Subtotal</dt><dd>{formatKes(subtotal)}</dd></div>
+              {voucher && voucherOff > 0 ? <div><dt>Voucher {voucher.code}</dt><dd>-{formatKes(voucherOff)}</dd></div> : null}
               <div>
                 <dt>Delivery</dt>
                 <dd>{deliver ? 'Arranged after order' : 'Collection'}</dd>
@@ -483,6 +520,30 @@ export function CartClient() {
                 <Link href="/account/login?next=/cart">Sign in</Link> to fill this in automatically.
               </p>
             ) : null}
+
+            <div className="de-voucher">
+              {voucher ? (
+                <div className="de-voucher-applied">
+                  <span><strong>{voucher.code}</strong> applied: {formatKes(voucherOff)} off</span>
+                  <button type="button" onClick={() => setVoucher(null)}>Remove</button>
+                </div>
+              ) : (
+                <>
+                  <div className="de-voucher-row">
+                    <input value={voucherInput} aria-label="Voucher code" placeholder="Voucher code" autoCapitalize="characters" autoComplete="off"
+                      onChange={(event) => { setVoucherInput(event.target.value); setVoucherError(null); }}
+                      onKeyDown={(event) => { if (event.key === 'Enter') { event.preventDefault(); void applyCode(voucherInput); } }} />
+                    <button type="button" disabled={checkingVoucher || !voucherInput.trim()} onClick={() => void applyCode(voucherInput)}>Apply</button>
+                  </div>
+                  {running ? (
+                    <button type="button" className="de-voucher-offer" disabled={checkingVoucher} onClick={() => void applyCode(running.code)}>
+                      {running.name}: use {running.code} for {formatKes(running.amountKes)} off
+                    </button>
+                  ) : null}
+                </>
+              )}
+              {voucherError ? <p className="de-voucher-error" role="alert">{voucherError}</p> : null}
+            </div>
 
             {error ? <p className="de-checkout-error">{error}</p> : null}
 

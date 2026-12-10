@@ -14,6 +14,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { EliteLayout } from '../../components/elite-layout';
 import { PortalShell } from '../components/portal-shell';
+import { VouchersCard } from './vouchers-card';
 import { ListSearch, useListControls } from '../components/list-controls';
 import { ServerListPager, ServerListSearch, ServerPage, useServerPager } from '../components/server-pager';
 import { usePortalDialog } from '../components/portal-dialog';
@@ -261,6 +262,8 @@ export default function OffersPage() {
             onLogout={onLogout}
           >
             {errorMessage ? <article className="portal-card portal-error">{errorMessage}</article> : null}
+
+            {token && hasPermission(profile, 'offer.read') ? <VouchersCard token={token} canUpdate={canUpdate} /> : null}
 
             {/* ---- Running offers -------------------------------------- */}
             <article className="portal-card" style={{ marginBottom: 20 }} data-tour="offers.list">

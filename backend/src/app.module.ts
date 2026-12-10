@@ -57,6 +57,7 @@ import { CommissionModule } from './commission/commission.module';
 import { ResellerPayoutModule } from './reseller-payout/reseller-payout.module';
 import { SupplierStatementReconciliationModule } from './supplier-statement-reconciliation/supplier-statement-reconciliation.module';
 import { PettyCashBoxModule } from './petty-cash-box/petty-cash-box.module';
+import { VoucherModule } from './voucher/voucher.module';
 import { PettyCashVoucherModule } from './petty-cash-voucher/petty-cash-voucher.module';
 import { PettyCashReconciliationModule } from './petty-cash-reconciliation/petty-cash-reconciliation.module';
 import { FixedAssetModule } from './fixed-asset/fixed-asset.module';
@@ -89,6 +90,7 @@ import { PdfModule } from './pdf/pdf.module';
     SalesPostingModule,
     StorefrontModule,
     OfferModule,
+    VoucherModule,
     PaystackModule,
     CheckoutModule,
     CartLeadModule,

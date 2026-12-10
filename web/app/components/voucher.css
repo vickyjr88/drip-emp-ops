@@ -1,0 +1,19 @@
+.de-voucher-banner { display: flex; flex-wrap: wrap; gap: 6px 14px; justify-content: center; align-items: center; padding: 10px 16px; background: #1a1c1c; color: #fff; font-size: 14px; line-height: 1.4; text-align: center; }
+.de-voucher-banner b { display: inline-block; padding: 1px 8px; border: 1px dashed rgba(255, 255, 255, 0.7); border-radius: 6px; letter-spacing: 0.04em; white-space: nowrap; }
+.de-voucher-banner a { color: #fff; font-weight: 700; text-decoration: underline; white-space: nowrap; }
+/* The header is fixed, and the page clears it with its own top padding. With the banner there, the banner clears it instead. */
+.de-voucher-banner { margin-top: var(--lp-header-h); }
+.de-voucher-banner ~ .lp-main-content { padding-top: 0; }
+
+.de-voucher { margin: 0 0 14px; display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+.de-voucher-row { display: flex; gap: 8px; }
+.de-voucher-row input { flex: 1 1 0; min-width: 0; padding: 10px 12px; font: inherit; font-size: 14px; text-transform: uppercase; background: #fff; border: 1px solid #d7d7d7; border-radius: 9px; }
+.de-voucher-row input::placeholder { text-transform: none; }
+.de-voucher button { font: inherit; cursor: pointer; background: #fff; border: 1px solid #1a1c1c; border-radius: 9px; padding: 8px 14px; font-weight: 600; }
+.de-voucher button:disabled { opacity: 0.5; cursor: default; }
+.de-voucher .de-voucher-offer { border-style: dashed; text-align: left; }
+.de-voucher-applied { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 9px 12px; border: 1px solid #b7dfc2; border-radius: 9px; background: #edf8f0; color: #14532d; }
+.de-voucher-applied button { border: 0; background: none; padding: 0; text-decoration: underline; color: inherit; }
+.de-voucher-error { margin: 0; color: #8a1220; }
+
+@media print { .de-voucher-banner { display: none; } }

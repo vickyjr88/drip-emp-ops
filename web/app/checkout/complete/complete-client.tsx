@@ -26,6 +26,8 @@ type OrderView = {
   status: string;
   total: number;
   amountPaid: number;
+  voucherCode?: string | null;
+  voucherDiscount?: number;
   customerName?: string | null;
   shippingAddress?: string | null;
   store?: { name: string; location?: string | null } | null;
@@ -140,6 +142,12 @@ export function CompleteClient() {
                     <em>{formatKes(line.lineTotal)}</em>
                   </li>
                 ))}
+                {order.voucherDiscount ? (
+                  <li>
+                    <span>Voucher {order.voucherCode}</span>
+                    <em>-{formatKes(order.voucherDiscount)}</em>
+                  </li>
+                ) : null}
                 <li className="is-total">
                   <span>Total paid</span>
                   <em>{formatKes(order.amountPaid)}</em>

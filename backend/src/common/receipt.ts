@@ -18,6 +18,9 @@ export type ReceiptInput = {
   phone?: string | null;
   lines: ReceiptLine[];
   discount: number;
+  /** The part of the discount that came from a voucher code. */
+  voucherCode?: string | null;
+  voucherDiscount?: number;
   shipping: number;
   total: number;
   paid: number;
@@ -50,8 +53,10 @@ export function buildReceipt(input: ReceiptInput): Receipt | null {
 
   const balance = Math.max(0, Math.round((input.total - input.paid) * 100) / 100);
   const methods = [...new Set(input.payments.map((p) => METHOD[p.method] ?? p.method.toLowerCase()))].join(', ');
+  const voucher = input.voucherCode ? input.voucherDiscount ?? 0 : 0;
   const money = [
-    ...(input.discount > 0 ? [`Discount: -${kes(input.discount)}`] : []),
+    ...(input.discount - voucher > 0 ? [`Discount: -${kes(input.discount - voucher)}`] : []),
+    ...(voucher > 0 ? [`Voucher ${input.voucherCode}: -${kes(voucher)}`] : []),
     ...(input.shipping > 0 ? [`Delivery: ${kes(input.shipping)}`] : []),
     `Total: ${kes(input.total)}`,
     input.paid > 0 ? `Paid: ${kes(input.paid)}${methods ? ` (${methods})` : ''}` : 'Paid: nothing yet',

@@ -89,6 +89,12 @@ export class CreateOrderDto {
   @Min(0)
   discount?: number;
 
+  @ApiPropertyOptional({ description: 'A discount voucher code, e.g. JAMHURI500. The server works out what it is worth.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(40)
+  voucherCode?: string;
+
   @ApiPropertyOptional()
   @IsOptional()
   @IsNumber()

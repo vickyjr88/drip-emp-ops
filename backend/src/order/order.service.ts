@@ -17,6 +17,7 @@ import { storefrontOrigin } from '../common/storefront-origin';
 import { buildReceipt, Receipt } from '../common/receipt';
 import { realEmail } from '../common/contact-email';
 import { AlertsService } from '../alerts/alerts.service';
+import { applyVoucher, normaliseVoucherCode } from '../voucher/voucher.rules';
 
 /** What an order is read with wherever it is shown or messaged about. */
 export const ORDER_INCLUDE = {
@@ -111,6 +112,8 @@ function orderReceipt(order: OrderForFollowUp): Receipt | null {
       lineTotal: Number(line.lineTotal),
     })),
     discount: Number(order.discount),
+    voucherCode: order.voucherCode,
+    voucherDiscount: Number(order.voucherDiscount),
     shipping: Number(order.shipping),
     total: Number(order.total),
     paid: Number(order.amountPaid),
@@ -200,8 +203,15 @@ export class OrderService {
         throw new BadRequestException('There is no shipping on an in-store sale.');
       }
       const shipping = walkIn ? 0 : dto.shipping ?? 0;
-      const total = subtotal - discount + shipping;
-      if (total < 0) throw new BadRequestException('The order discount is more than the order is worth.');
+      if (subtotal - discount + shipping < 0) throw new BadRequestException('The order discount is more than the order is worth.');
+      // A code that cannot be used stops the order: silently charging full price would be found out at the counter.
+      const code = normaliseVoucherCode(dto.voucherCode);
+      const voucher = code
+        ? applyVoucher(await tx.voucher.findUnique({ where: { code } }), { goods: subtotal - discount, priceTier: tier })
+        : null;
+      if (voucher && !voucher.ok) throw new BadRequestException(voucher.message);
+      const voucherDiscount = voucher?.ok ? voucher.amount : 0;
+      const total = subtotal - discount - voucherDiscount + shipping;
 
       // An order for a customer on file carries that customer's name, number and email unless the caller gave others, so lists and receipts
       // never call a known customer a walk-in just because the client sent only the id.
@@ -221,7 +231,9 @@ export class OrderService {
           shippingAddress: dto.shippingAddress,
           notes: dto.notes,
           subtotal: new Prisma.Decimal(subtotal),
-          discount: new Prisma.Decimal(discount),
+          discount: new Prisma.Decimal(discount + voucherDiscount),
+          voucherCode: voucher?.ok ? voucher.code : undefined,
+          voucherDiscount: new Prisma.Decimal(voucherDiscount),
           shipping: new Prisma.Decimal(shipping),
           total: new Prisma.Decimal(total),
           createdBy: actor,

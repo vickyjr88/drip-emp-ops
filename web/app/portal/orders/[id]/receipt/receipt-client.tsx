@@ -11,6 +11,7 @@ import { TOKEN_KEY, apiRequest, formatMoney } from '../../../accounting/lib';
 type Line = { id: string; description: string; quantity: number; unitPrice: string | number; discount: string | number; lineTotal: string | number; variant?: { name: string; product?: { name: string } | null } | null };
 type Order = {
   orderNumber: string; placedAt: string; status: string; channel: string;
+  voucherCode?: string | null; voucherDiscount?: string | number;
   subtotal: string | number; discount: string | number; shipping: string | number; total: string | number; amountPaid: string | number; balance: number;
   customerName?: string | null; customerPhone?: string | null; shippingAddress?: string | null;
   store: { name: string; code: string };
@@ -36,7 +37,8 @@ export default function ReceiptClient({ orderId }: { orderId: string }) {
 
   const who = order.customer ? `${order.customer.firstName} ${order.customer.lastName}` : order.customerName || 'Walk-in';
   const phone = order.customer?.phone || order.customerPhone;
-  const discount = Number(order.discount);
+  const voucherDiscount = Number(order.voucherDiscount ?? 0);
+  const discount = Number(order.discount) - voucherDiscount;
   const shipping = Number(order.shipping);
 
   return (
@@ -79,6 +81,7 @@ export default function ReceiptClient({ orderId }: { orderId: string }) {
 
         <dl className="receipt-totals">
           {discount > 0 ? <div><dt>Discount</dt><dd>-{formatMoney(discount)}</dd></div> : null}
+          {order.voucherCode ? <div><dt>Voucher {order.voucherCode}</dt><dd>-{formatMoney(voucherDiscount)}</dd></div> : null}
           {shipping > 0 ? <div><dt>Delivery</dt><dd>{formatMoney(shipping)}</dd></div> : null}
           <div className="is-total"><dt>Total</dt><dd>{formatMoney(order.total)}</dd></div>
           {order.payments.map((payment) => (

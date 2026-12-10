@@ -24,6 +24,8 @@ import { useErrorState } from '../../components/notifications';
 import {
   AuthProfile, TOKEN_KEY, apiRequest, asList, canReadRbacFor, formatMoney, hasPermission, loadProfile, roleLabelFor,
 } from '../../accounting/lib';
+import { Voucher, checkVoucher, fetchCurrentVoucher } from '../../../lib/voucher';
+import '../../../components/voucher.css';
 
 type Store = { id: string; code: string; name: string };
 type Option = {
@@ -36,7 +38,7 @@ type Line = { option: Option; quantity: number; unitPrice: number; priceEdited: 
 type LeadLine = { variantId: string; sku: string; name: string; size: string; quantity: number; priceKes: number };
 type Lead = {
   id: string; source: 'WHATSAPP_ORDER' | 'ABANDONED_CART'; customerName?: string | null; customerPhone?: string | null; customerEmail?: string | null;
-  lines: LeadLine[]; shippingAddress?: string | null; shipping?: string | number | null;
+  lines: LeadLine[]; shippingAddress?: string | null; shipping?: string | number | null; message?: string | null;
 };
 
 const CHANNELS: Array<{ value: string; label: string }> = [
@@ -78,6 +80,27 @@ export default function NewOrderPage() {
   const [shipping, setShipping] = useState('');
   const [orderDiscount, setOrderDiscount] = useState('');
   const [notes, setNotes] = useState('');
+  const [voucher, setVoucher] = useState<Voucher | null>(null);
+  const [voucherInput, setVoucherInput] = useState('');
+  const [voucherError, setVoucherError] = useState<string | null>(null);
+  const [checkingVoucher, setCheckingVoucher] = useState(false);
+  const [running, setRunning] = useState<Voucher | null>(null);
+  useEffect(() => { void fetchCurrentVoucher().then(setRunning); }, []);
+
+  async function applyCode(code: string) {
+    if (!code.trim()) return;
+    setCheckingVoucher(true);
+    setVoucherError(null);
+    try {
+      setVoucher(await checkVoucher(code));
+      setVoucherInput('');
+    } catch (error) {
+      setVoucher(null);
+      setVoucherError(error instanceof Error ? error.message : 'Could not check that code.');
+    } finally {
+      setCheckingVoucher(false);
+    }
+  }
   const [pay, setPay] = useState({ on: true, method: 'MPESA', amount: '', reference: '' });
   const [payTouched, setPayTouched] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -160,7 +183,8 @@ export default function NewOrderPage() {
   const subtotal = lines.reduce((sum, line) => sum + Math.max(0, line.unitPrice * line.quantity - line.discount), 0);
   const discount = Math.min(subtotal, Math.max(0, num(orderDiscount)));
   const fee = inStore ? 0 : Math.max(0, num(shipping));
-  const total = subtotal - discount + fee;
+  const voucherOff = voucher && tier === 'RETAIL' ? Math.min(voucher.amountKes, subtotal - discount) : 0;
+  const total = subtotal - discount - voucherOff + fee;
 
   // Until the person types an amount themselves, the payment is the whole total.
   useEffect(() => { if (!payTouched) setPay((p) => ({ ...p, amount: total > 0 ? String(Math.round(total * 100) / 100) : '' })); }, [total, payTouched]);
@@ -177,6 +201,8 @@ export default function NewOrderPage() {
         const found = await apiRequest<Lead>(`/cart-leads/${leadId}`, { method: 'GET' }, token);
         setLead(found);
         if (found.source === 'WHATSAPP_ORDER') setChannel('WHATSAPP');
+        const sentCode = found.message?.match(/Voucher code: ([A-Z0-9]+)/)?.[1];
+        if (sentCode) void applyCode(sentCode);
         if (found.shippingAddress) setAddress(found.shippingAddress);
         if (found.shipping && Number(found.shipping) > 0 && found.source === 'WHATSAPP_ORDER') setShipping(String(Number(found.shipping)));
 
@@ -252,8 +278,10 @@ export default function NewOrderPage() {
     if (!lines.length) out.push('Add at least one item.');
     if (!inStore && !address.trim()) out.push('Add a delivery address, or change how it came in to In store.');
     if (pay.on && canPay && num(pay.amount) > total + 0.001) out.push('The payment is more than the total.');
+    if (voucher && tier !== 'RETAIL') out.push('Voucher codes are for retail orders: remove the code, or change the price list.');
+    if (voucherInput.trim()) out.push('Press Apply for the voucher code, or clear it.');
     return out;
-  }, [customer, walkIn, lines.length, inStore, address, pay.on, pay.amount, canPay, total]);
+  }, [customer, walkIn, lines.length, inStore, address, pay.on, pay.amount, canPay, total, voucher, tier, voucherInput]);
 
   // Leaving with items typed in would lose them.
   useUnsavedGuard(lines.length > 0 && !placed);
@@ -273,6 +301,7 @@ export default function NewOrderPage() {
           shippingAddress: inStore ? undefined : address.trim(),
           shipping: fee || undefined,
           discount: discount || undefined,
+          voucherCode: voucherOff > 0 ? voucher?.code : undefined,
           notes: notes.trim() || undefined,
           lines: lines.map((line) => ({
             variantId: line.option.variantId, quantity: line.quantity, fulfillmentType: line.fulfillmentType,
@@ -306,7 +335,7 @@ export default function NewOrderPage() {
 
   function startAgain() {
     setPlaced(null); setLines([]); setCustomer(null); setWalkIn(false); setWalkInInfo({ name: '', phone: '' }); setTier('RETAIL'); setAddress('');
-    setShipping(''); setOrderDiscount(''); setNotes(''); setPayTouched(false); setPay({ on: true, method: 'MPESA', amount: '', reference: '' }); setChannel('IN_STORE');
+    setShipping(''); setOrderDiscount(''); setVoucher(null); setVoucherInput(''); setVoucherError(null); setNotes(''); setPayTouched(false); setPay({ on: true, method: 'MPESA', amount: '', reference: '' }); setChannel('IN_STORE');
     setLead(null); setLeadNote(null); setLeadStart(null); setAgainNote(null);
     window.history.replaceState(null, '', '/portal/orders/new');
     window.scrollTo({ top: 0 });
@@ -559,11 +588,37 @@ export default function NewOrderPage() {
                       {lines.length > 0 ? (
                         <div><dt><label htmlFor="pord-discount">Order discount</label></dt><dd><input id="pord-discount" type="number" inputMode="decimal" min={0} step="50" value={orderDiscount} placeholder="0" onChange={(e) => setOrderDiscount(e.target.value)} /></dd></div>
                       ) : null}
+                      {voucher && voucherOff > 0 ? <div><dt>Voucher {voucher.code}</dt><dd>-{formatMoney(voucherOff)}</dd></div> : null}
                       {fee > 0 ? <div><dt>Delivery</dt><dd>{formatMoney(fee)}</dd></div> : null}
                       <div className="pord-total"><dt>Total</dt><dd>{formatMoney(total)}</dd></div>
                       {paying ? <div><dt>Paid now</dt><dd>{formatMoney(paid)}</dd></div> : null}
                       {paying ? <div><dt>Balance</dt><dd>{formatMoney(Math.max(0, total - paid))}</dd></div> : null}
                     </dl>
+                    {lines.length > 0 ? (
+                      <div className="de-voucher">
+                        {voucher ? (
+                          <div className="de-voucher-applied">
+                            <span><strong>{voucher.code}</strong> applied</span>
+                            <button type="button" onClick={() => setVoucher(null)}>Remove</button>
+                          </div>
+                        ) : (
+                          <>
+                            <div className="de-voucher-row">
+                              <input value={voucherInput} aria-label="Voucher code" placeholder="Voucher code" autoCapitalize="characters" autoComplete="off"
+                                onChange={(e) => { setVoucherInput(e.target.value); setVoucherError(null); }}
+                                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void applyCode(voucherInput); } }} />
+                              <button type="button" disabled={checkingVoucher || !voucherInput.trim()} onClick={() => void applyCode(voucherInput)}>Apply</button>
+                            </div>
+                            {running && tier === 'RETAIL' ? (
+                              <button type="button" className="de-voucher-offer" disabled={checkingVoucher} onClick={() => void applyCode(running.code)}>
+                                Apply {running.code}: {formatMoney(running.amountKes)} off
+                              </button>
+                            ) : null}
+                          </>
+                        )}
+                        {voucherError ? <p className="de-voucher-error" role="alert">{voucherError}</p> : null}
+                      </div>
+                    ) : null}
                     {problems.length ? <ul className="pord-problems">{problems.map((p) => <li key={p}>{p}</li>)}</ul> : null}
                     <button type="submit" className="portal-primary-btn pord-place" disabled={saving || problems.length > 0}>{saving ? 'Placing…' : `Place order · ${formatMoney(total)}`}</button>
                     <Link href="/portal/orders" className="portal-ghost-btn pord-cancel">Cancel</Link>

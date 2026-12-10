@@ -24,6 +24,7 @@
     "test:funnel": "node --require ts-node/register/transpile-only --test test/funnel.test.ts",
     "test:customer-lookup": "node --require ts-node/register/transpile-only --test --test-concurrency=1 test/customer-lookup.test.ts test/customer-lookup-service.test.ts test/variant-lookup.test.ts test/order-customer.test.ts",
     "test:customer-analytics": "node --require ts-node/register/transpile-only --test --test-concurrency=1 test/customer-analytics.test.ts",
+    "test:voucher": "node --require ts-node/register/transpile-only --test test/voucher.test.ts",
     "test:order-paid": "node --require ts-node/register/transpile-only --test test/order-paid.test.ts",
     "test:consignment-name": "node --require ts-node/register/transpile-only --test test/consignment-name.test.ts",
     "test:consignment-convert": "node --require ts-node/register/transpile-only --test --test-concurrency=1 test/consignment-convert.test.ts",

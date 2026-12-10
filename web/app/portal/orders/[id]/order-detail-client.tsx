@@ -49,6 +49,7 @@ type Payment = {
 
 type Order = {
   id: string; orderNumber: string; status: string; channel: string; priceTier: string;
+  voucherCode?: string | null; voucherDiscount?: string | number;
   subtotal: string | number; discount: string | number; taxAmount: string | number; shipping: string | number;
   total: string | number; amountPaid: string | number; balance: number; currency: string;
   customerName?: string | null; customerPhone?: string | null; customerEmail?: string | null;
@@ -651,7 +652,8 @@ export default function OrderDetailClient({ orderId }: { orderId: string }) {
               </ul>
               <div className="item-totals">
                 <div><span>Subtotal ({order.lines.reduce((n, line) => n + line.quantity, 0)} item{order.lines.reduce((n, line) => n + line.quantity, 0) === 1 ? '' : 's'})</span><span>{wholeMoney(order.subtotal)}</span></div>
-                {Number(order.discount) > 0 ? <div><span>Discount</span><span>-{wholeMoney(order.discount)}</span></div> : null}
+                {Number(order.discount) - Number(order.voucherDiscount ?? 0) > 0 ? <div><span>Discount</span><span>-{wholeMoney(Number(order.discount) - Number(order.voucherDiscount ?? 0))}</span></div> : null}
+                {order.voucherCode ? <div><span>Voucher {order.voucherCode}</span><span>-{wholeMoney(order.voucherDiscount ?? 0)}</span></div> : null}
                 {Number(order.shipping) > 0 ? <div><span>Shipping</span><span>{wholeMoney(order.shipping)}</span></div> : null}
                 {Number(order.taxAmount) > 0 ? <div><span>Tax</span><span>{wholeMoney(order.taxAmount)}</span></div> : null}
                 <div className="is-total"><span>Total</span><span>{wholeMoney(order.total)}</span></div>

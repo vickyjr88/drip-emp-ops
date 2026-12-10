@@ -1,6 +1,7 @@
 import { CheckoutFloat } from './checkout-float';
 import { SiteFooter } from './site-footer';
 import { SiteHeader } from './site-header';
+import { VoucherBanner } from './voucher-banner';
 import { WhatsAppFloat } from './whatsapp-float';
 
 // 'none' is for pages that sit outside the primary nav -- the 404, for
@@ -18,6 +19,7 @@ export function EliteLayout({
   return (
     <div className={`lp-page${active === 'portal' ? ' is-portal' : ''}`}>
       <SiteHeader active={active} />
+      {active === 'portal' ? null : <VoucherBanner />}
 
       {children}
 

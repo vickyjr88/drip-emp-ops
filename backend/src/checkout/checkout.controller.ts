@@ -8,7 +8,7 @@ import { OptionalCustomerAuthGuard } from '../customer-portal/optional-customer-
 import { CustomerAuthGuard } from '../customer-portal/customer-auth.guard';
 import { CheckoutService } from './checkout.service';
 import { PaystackService } from '../paystack/paystack.service';
-import { CheckoutDto, CustomerSignupDto } from './dto/checkout.dto';
+import { CheckoutDto, CheckVoucherDto, CustomerSignupDto } from './dto/checkout.dto';
 import { storefrontOrigin } from '../common/storefront-origin';
 
 /**
@@ -31,6 +31,19 @@ export class CheckoutController {
     // Lets the storefront hide the pay-online path when no keys are set,
     // rather than offering a button that fails.
     return { online: this.paystack.configured };
+  }
+
+  @Public()
+  @Get('voucher')
+  currentVoucher() {
+    return this.service.currentVoucher();
+  }
+
+  @Public()
+  @UseGuards(OptionalCustomerAuthGuard)
+  @Post('voucher')
+  checkVoucher(@Body() dto: CheckVoucherDto, @Req() request: Request) {
+    return this.service.checkVoucher(dto.code, (request as any).user?.priceTier);
   }
 
   @Public()

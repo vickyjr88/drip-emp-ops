@@ -1658,6 +1658,10 @@ model Order {
   amountPaid Decimal @default(0)
   currency   String  @default("KES")
 
+  /// The voucher code used, if any, and what it took off. Already part of `discount`, kept apart to say how much of it was the code.
+  voucherCode     String?
+  voucherDiscount Decimal @default(0)
+
   customerName    String?
   customerPhone   String?
   customerEmail   String?
@@ -1686,6 +1690,21 @@ model Order {
   @@index([storeId])
   @@index([status])
   @@index([sessionId])
+}
+
+/// A discount code: a fixed amount off one order, used on the website or at the till. See voucher/voucher.rules.ts.
+model Voucher {
+  id         String    @id @default(uuid())
+  /// Upper case with no spaces.
+  code       String    @unique
+  name       String
+  amountKes  Decimal
+  startsAt   DateTime?
+  endsAt     DateTime
+  isActive   Boolean   @default(true)
+  /// Announced in a banner on the website while it runs.
+  showOnSite Boolean   @default(false)
+  createdAt  DateTime  @default(now())
 }
 
 /// One row per landing on a reseller's shared link -- recorded once per
@@ -2610,7 +2629,7 @@ model SocialPost {
   /// The cover: the first photo of the post.
   imageUrl     String?
   /// Every photo chosen for the post, cover first. Empty on posts made before posts could carry more than one.
-  imageUrls    String[] @default([])
+  imageUrls    String[]  @default([])
   /// How many photos the channel took: fewer than chosen when one was refused.
   photoCount   Int?
   /// PENDING (being posted), POSTED, RETRY (Facebook was unavailable, tried again shortly), FAILED or SKIPPED (nothing to post).
@@ -2778,7 +2797,6 @@ model ShareEvent {
   @@index([createdAt])
   @@index([productSlug])
 }
-
 
 // --- Alerts to the shop's own people ----------------------------------------------------------
 

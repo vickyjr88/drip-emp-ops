@@ -19,6 +19,7 @@ import { normalizePhoneNumber } from '../common/phone.util';
 import { payerEmail, phoneTail, placeholderEmailFor, realEmail } from '../common/contact-email';
 import { findPhoneOnlyCustomer } from '../common/phone-only-customer';
 import { AlertsService } from '../alerts/alerts.service';
+import { applyVoucher, normaliseVoucherCode, voucherProblem } from '../voucher/voucher.rules';
 
 /**
  * Delivery is not charged at checkout.
@@ -186,6 +187,23 @@ export class CheckoutService {
     return { id: customer.id, email: customer.email, firstName: customer.firstName };
   }
 
+  /** What a typed code would take off, for the cart and the till to show before the order is placed. Placing the order checks again. */
+  async checkVoucher(typed: string, priceTier: PriceTier = 'RETAIL') {
+    const voucher = await this.prisma.voucher.findUnique({ where: { code: normaliseVoucherCode(typed) } });
+    // No basket here, so ask about one larger than any voucher: what it takes off a smaller one is worked out when the order is placed.
+    const result = applyVoucher(voucher, { goods: Number.MAX_SAFE_INTEGER, priceTier });
+    if (!result.ok) throw new BadRequestException(result.message);
+    return { code: voucher!.code, name: voucher!.name, amountKes: Number(voucher!.amountKes), endsAt: voucher!.endsAt };
+  }
+
+  /** The code the website announces, if one is running. */
+  async currentVoucher() {
+    const now = new Date();
+    const found = await this.prisma.voucher.findMany({ where: { isActive: true, showOnSite: true, endsAt: { gte: now } }, orderBy: { endsAt: 'asc' } });
+    const voucher = found.find((v) => !voucherProblem(v, now));
+    return { voucher: voucher ? { code: voucher.code, name: voucher.name, amountKes: Number(voucher.amountKes), endsAt: voucher.endsAt } : null };
+  }
+
   private async nextOrderNumber(tx: Prisma.TransactionClient) {
     return nextReference(tx.order, 'orderNumber', 'DE');
   }
@@ -342,6 +360,14 @@ export class CheckoutService {
       // no longer adds anything to what they pay online.
       const shipping = STOREFRONT_DELIVERY_FEE;
 
+      // Unlike a referral code below, a voucher that cannot be used does stop the checkout: the shopper was shown a price with it off.
+      const code = normaliseVoucherCode(dto.voucherCode);
+      const voucher = code
+        ? applyVoucher(await tx.voucher.findUnique({ where: { code } }), { goods: subtotal, priceTier: tier })
+        : null;
+      if (voucher && !voucher.ok) throw new BadRequestException(voucher.message);
+      const voucherDiscount = voucher?.ok ? voucher.amount : 0;
+
       // A code that matches nothing simply attributes nothing -- it must
       // never fail the checkout. Self-referral guard: comparing against
       // customer.id (the row this order is actually being placed under, from
@@ -383,8 +409,11 @@ export class CheckoutService {
           customerEmail: realEmail(customer.email),
           shippingAddress: dto.shippingAddress?.trim() || null,
           subtotal: new Prisma.Decimal(subtotal),
+          discount: new Prisma.Decimal(voucherDiscount),
+          voucherCode: voucher?.ok ? voucher.code : undefined,
+          voucherDiscount: new Prisma.Decimal(voucherDiscount),
           shipping: new Prisma.Decimal(shipping),
-          total: new Prisma.Decimal(subtotal + shipping),
+          total: new Prisma.Decimal(subtotal - voucherDiscount + shipping),
           createdBy: 'storefront',
           lines: { create: lines },
         },
@@ -656,6 +685,8 @@ export class CheckoutService {
       status: order.status,
       total: Number(order.total),
       amountPaid: Number(order.amountPaid),
+      voucherCode: order.voucherCode,
+      voucherDiscount: Number(order.voucherDiscount),
       customerName: order.customerName,
       shippingAddress: order.shippingAddress,
       store: order.store,
