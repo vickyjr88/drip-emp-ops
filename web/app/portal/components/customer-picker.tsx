@@ -43,11 +43,11 @@ export function splitTyped(text: string): { firstName: string; lastName: string;
 }
 
 /** A segmented Retail / Reseller / Wholesale control. Larger than a dropdown because it is tapped dozens of times a day. */
-export function TierTag({ value, onChange, disabled, busy }: { value: Tier; onChange: (tier: Tier) => void; disabled?: boolean; busy?: boolean }) {
+export function TierTag({ value, onChange, disabled, busy, tiers = Object.keys(TIER_LABEL) as Tier[] }: { value: Tier; onChange: (tier: Tier) => void; disabled?: boolean; busy?: boolean; tiers?: Tier[] }) {
   return (
     <div>
       <div className="ptier" role="radiogroup" aria-label="Customer type">
-        {(Object.keys(TIER_LABEL) as Tier[]).map((tier) => (
+        {tiers.map((tier) => (
           <button
             key={tier}
             type="button"
@@ -83,6 +83,8 @@ type Props = {
   autoFocus?: boolean;
   /** What the customer is being chosen for, in the wording of the add button. */
   noun?: string;
+  /** Only resellers and wholesalers will do (a pickup), so a new one starts as a reseller and cannot be added as retail. */
+  tradeOnly?: boolean;
 };
 
 function parseError(error: unknown): { message: string; existing?: PickedCustomer } {
@@ -96,7 +98,7 @@ function parseError(error: unknown): { message: string; existing?: PickedCustome
   }
 }
 
-export function CustomerPicker({ token, value, onChange, canCreate, canTag, initialQuery = '', startCreating = null, onWalkIn, autoFocus, noun = 'order' }: Props) {
+export function CustomerPicker({ token, value, onChange, canCreate, canTag, initialQuery = '', startCreating = null, onWalkIn, autoFocus, noun = 'order', tradeOnly = false }: Props) {
   const [query, setQuery] = useState(initialQuery);
   const [creating, setCreating] = useState<ReturnType<typeof splitTyped> | null>(startCreating ? { firstName: '', lastName: '', phone: '', email: '', ...startCreating } : null);
 
@@ -109,6 +111,7 @@ export function CustomerPicker({ token, value, onChange, canCreate, canTag, init
         initial={creating}
         canTag={canTag}
         noun={noun}
+        tradeOnly={tradeOnly}
         onCancel={() => setCreating(null)}
         onCreated={(customer) => { setCreating(null); onChange(customer); }}
       />
@@ -142,7 +145,7 @@ export function CustomerPicker({ token, value, onChange, canCreate, canTag, init
           </span>
         )}
         emptyText={(q) => `Nobody on file matches “${q}”.`}
-        action={canCreate ? { label: (q) => `+ Add “${q}” as a new customer`, onSelect: (q) => setCreating(splitTyped(q)) } : undefined}
+        action={canCreate ? { label: (q) => `+ Add “${q}” as a new ${tradeOnly ? 'reseller or wholesaler' : 'customer'}`, onSelect: (q) => setCreating(splitTyped(q)) } : undefined}
       />
       {onWalkIn ? (
         <button type="button" className="portal-inline-btn pcust-walkin" onClick={onWalkIn}>Not a customer? Ring up as a walk-in</button>
@@ -203,8 +206,8 @@ function SelectedCustomer({ token, customer, canTag, onChange, onClear }: { toke
 }
 
 /** Adds a customer without leaving the order. */
-function NewCustomer({ token, initial, canTag, noun, onCancel, onCreated }: { token: string; initial: ReturnType<typeof splitTyped>; canTag: boolean; noun: string; onCancel: () => void; onCreated: (c: PickedCustomer) => void }) {
-  const [form, setForm] = useState({ ...initial, tier: 'RETAIL' as Tier, businessName: '' });
+function NewCustomer({ token, initial, canTag, noun, tradeOnly, onCancel, onCreated }: { token: string; initial: ReturnType<typeof splitTyped>; canTag: boolean; noun: string; tradeOnly: boolean; onCancel: () => void; onCreated: (c: PickedCustomer) => void }) {
+  const [form, setForm] = useState({ ...initial, tier: (tradeOnly ? 'RESELLER' : 'RETAIL') as Tier, businessName: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [existing, setExisting] = useState<PickedCustomer | null>(null);
@@ -248,7 +251,7 @@ function NewCustomer({ token, initial, canTag, noun, onCancel, onCreated }: { to
         if (event.key === 'Enter' && (event.target as HTMLElement).tagName === 'INPUT') { event.preventDefault(); void submit(); }
       }}
     >
-      <div className="pcust-card-head"><strong>New customer</strong><button type="button" className="portal-inline-btn" onClick={onCancel}>Cancel</button></div>
+      <div className="pcust-card-head"><strong>{tradeOnly ? 'New reseller or wholesaler' : 'New customer'}</strong><button type="button" className="portal-inline-btn" onClick={onCancel}>Cancel</button></div>
       <div className="pform-row">
         <label className="pform-field"><span>First name <em>*</em></span><input ref={firstRef} value={form.firstName} autoComplete="off" onChange={(e) => set({ firstName: e.target.value })} /></label>
         <label className="pform-field"><span>Last name <em>*</em></span><input value={form.lastName} autoComplete="off" onChange={(e) => set({ lastName: e.target.value })} /></label>
@@ -259,7 +262,7 @@ function NewCustomer({ token, initial, canTag, noun, onCancel, onCreated }: { to
       </div>
       <div className="pform-field">
         <span className="pform-label">Customer type</span>
-        <TierTag value={form.tier} disabled={!canTag} onChange={(tier) => set({ tier })} />
+        <TierTag value={form.tier} disabled={!canTag} tiers={tradeOnly ? ['RESELLER', 'WHOLESALE'] : undefined} onChange={(tier) => set({ tier })} />
       </div>
       {form.tier !== 'RETAIL' ? (
         <label className="pform-field"><span>Business <i>(optional)</i></span><input value={form.businessName} placeholder="Shop or business name" onChange={(e) => set({ businessName: e.target.value })} /></label>

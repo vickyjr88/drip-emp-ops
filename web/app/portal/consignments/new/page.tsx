@@ -246,9 +246,11 @@ export default function NewPickupPage() {
                         token={token}
                         value={customer}
                         onChange={setCustomer}
-                        canCreate={hasPermission(profile, 'customer.create')}
+                        // A new one has to be tagged trade to take anything, so adding needs the right to tag too.
+                        canCreate={hasPermission(profile, 'customer.create') && hasPermission(profile, 'customer.update')}
                         canTag={hasPermission(profile, 'customer.update')}
                         noun="pickup"
+                        tradeOnly
                         autoFocus
                       />
                     ) : <p className="portal-muted">You cannot search customers. Ask an admin for the customer.read permission.</p>}
