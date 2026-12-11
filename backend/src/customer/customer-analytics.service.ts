@@ -87,7 +87,9 @@ export class CustomerAnalyticsService {
     const consignments = await this.prisma.consignment.findMany({
       where: { customerId },
       select: {
-        id: true, reference: true, status: true, notes: true, soldValue: true, amountPaid: true,
+        id: true, reference: true, status: true, soldValue: true, amountPaid: true,
+        // Orders made from this pickup are counted as orders, so their pairs are left out here.
+        orders: { select: { lines: { select: { variantId: true, quantity: true } } } },
         store: { select: { name: true } },
         lines: { select: { variantId: true, quantityOut: true, quantitySold: true, quantityReturned: true, unitPrice: true, variant: { select: VARIANT_SELECT } } },
         payments: { select: { amount: true, method: true, receivedAt: true } },
@@ -95,28 +97,17 @@ export class CustomerAnalyticsService {
     });
     if (!consignments.length) return { sales: [] as PickupSaleFact[], payments: [], balances: [] };
 
-    const convertedNumbers = new Map<string, string>();
-    for (const c of consignments) {
-      const number = /Converted to order (\S+)/.exec(c.notes ?? '')?.[1];
-      if (number) convertedNumbers.set(c.id, number);
-    }
-    const [movements, convertedOrders] = await Promise.all([
-      this.prisma.stockMovement.findMany({
-        where: { type: 'CONSIGNMENT_SOLD', reference: { in: consignments.map((c) => c.reference) } },
-        select: { reference: true, variantId: true, quantity: true, createdAt: true },
-        orderBy: { createdAt: 'desc' },
-      }),
-      convertedNumbers.size
-        ? this.prisma.order.findMany({ where: { orderNumber: { in: [...convertedNumbers.values()] } }, select: { orderNumber: true, lines: { select: { variantId: true, quantity: true } } } })
-        : Promise.resolve([]),
-    ]);
+    const movements = await this.prisma.stockMovement.findMany({
+      where: { type: 'CONSIGNMENT_SOLD', reference: { in: consignments.map((c) => c.reference) } },
+      select: { reference: true, variantId: true, quantity: true, createdAt: true },
+      orderBy: { createdAt: 'desc' },
+    });
 
     const sales: PickupSaleFact[] = [];
     for (const c of consignments) {
-      // The conversion is the last thing that happens to a pickup, so its pairs are the newest "sold" records.
+      // Sales made into orders are the newer "sold" records; older ones were recorded on the pickup itself.
       const converted = new Map<string, number>();
-      const order = convertedOrders.find((o) => o.orderNumber === convertedNumbers.get(c.id));
-      for (const l of order?.lines ?? []) converted.set(l.variantId, (converted.get(l.variantId) ?? 0) + l.quantity);
+      for (const l of c.orders.flatMap((o) => o.lines)) converted.set(l.variantId, (converted.get(l.variantId) ?? 0) + l.quantity);
 
       const byDay = new Map<string, PickupSaleFact>();
       for (const m of movements.filter((row) => row.reference === c.reference)) {

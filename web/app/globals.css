@@ -14414,6 +14414,8 @@ img {
 .pcust-tier.is-wholesale { background: #1a1c1c; color: #fff; }
 .pcust-card { display: grid; gap: 12px; padding: 14px; border: 1px solid #1a1c1c; border-radius: 8px; background: #fafafa; }
 .pcust-card-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
+.pcust-card-head > :first-child { min-width: 0; }
+.pcust-card-head > button { flex: 0 0 auto; white-space: nowrap; }
 .pcust-name { font-size: 16px; }
 .pcust-new { padding: 14px; border: 1px solid #1a1c1c; border-radius: 8px; background: #fafafa; }
 .pcust-biz-field { display: grid; gap: 6px; max-width: 420px; }

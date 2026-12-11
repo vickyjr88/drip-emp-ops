@@ -1675,6 +1675,10 @@ model Order {
   cancelledAt DateTime?
   createdBy   String    @default("system")
 
+  /// The consignment these pairs were sold from, for an order made when a reseller reported a sale.
+  consignment   Consignment? @relation(fields: [consignmentId], references: [id], onDelete: SetNull)
+  consignmentId String?
+
   lines         OrderLine[]
   payments      OrderPayment[]
   cartLead      CartLead?
@@ -1690,6 +1694,7 @@ model Order {
   @@index([storeId])
   @@index([status])
   @@index([sessionId])
+  @@index([consignmentId])
 }
 
 /// A discount code: a fixed amount off one order, used on the website or at the till. See voucher/voucher.rules.ts.
@@ -2201,9 +2206,13 @@ model Consignment {
   issuedAt   DateTime          @default(now())
   closedAt   DateTime?
   createdBy  String            @default("system")
+  /// Why it ended without a sale, or was written off, as the person who closed it put it.
+  closeReason String?
 
   lines    ConsignmentLine[]
   payments ConsignmentPayment[]
+  /// The orders made from what the reseller sold. A pickup is only a loan until one of these exists.
+  orders   Order[]
 
   @@index([customerId])
   @@index([status])
@@ -2212,8 +2221,10 @@ model Consignment {
 enum ConsignmentStatus {
   /// Goods are out and something is still unaccounted for.
   OPEN
-  /// Everything taken has been either paid for or returned.
+  /// Nothing is still out, and at least one pair was sold (shown as "Sold").
   SETTLED
+  /// Everything came back unsold (shown as "Not sold").
+  CANCELLED
   /// Closed with stock written off rather than returned.
   WRITTEN_OFF
 }

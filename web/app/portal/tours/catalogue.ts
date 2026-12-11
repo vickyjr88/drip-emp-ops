@@ -261,7 +261,7 @@ export const TOURS: Tour[] = [
   {
     id: 'work-with-resellers',
     title: 'Work with resellers',
-    goal: 'Hand out stock and settle what comes back',
+    goal: 'Hand out pairs, then record what sold or came back',
     permission: 'consignment.create',
     steps: [
       {
@@ -274,16 +274,16 @@ export const TOURS: Tour[] = [
       {
         route: '/portal/consignments',
         anchor: 'consignments.issue',
-        placement: 'right',
-        title: 'Issuing a pickup',
-        body: 'Goods leave the shop floor but stay owned by you until sold or returned -- the price is fixed at the moment of issue, not when it eventually sells.',
+        placement: 'bottom',
+        title: 'Recording a pickup',
+        body: 'When a reseller or wholesaler takes pairs to show a customer, record it here instead of placing an order. The pairs leave the shelf but stay yours, at the price agreed now.',
       },
       {
         route: '/portal/consignments',
         anchor: 'consignments.list',
         placement: 'top',
-        title: 'Settling what comes back',
-        body: 'When a reseller reports back, record what sold and what returned against the same pickup. What is still out and what is owed both show here until it is settled.',
+        title: 'Sold, or not',
+        body: 'Open a pickup when they report back. "Sold" turns the pairs into an order with the payment; "Not sold" puts them back on the shelf. Only real sales ever become orders.',
       },
     ],
   },

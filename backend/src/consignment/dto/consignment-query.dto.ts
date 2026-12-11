@@ -21,9 +21,9 @@ export class ConsignmentQueryDto extends PagedQueryDto {
   @IsString()
   storeId?: string;
 
-  @ApiPropertyOptional({ enum: ['OPEN', 'SETTLED', 'WRITTEN_OFF'] })
+  @ApiPropertyOptional({ enum: ['OPEN', 'SETTLED', 'CANCELLED', 'WRITTEN_OFF'] })
   @IsOptional()
-  @IsIn(['OPEN', 'SETTLED', 'WRITTEN_OFF'])
+  @IsIn(['OPEN', 'SETTLED', 'CANCELLED', 'WRITTEN_OFF'])
   status?: ConsignmentStatus;
 
   @ApiPropertyOptional()

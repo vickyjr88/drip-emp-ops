@@ -18,6 +18,7 @@ import { EliteLayout } from '../../components/elite-layout';
 import { PortalShell } from '../components/portal-shell';
 import { Wizard, WizStep } from '../components/wizard';
 import { RowActions } from '../components/mobile-bits';
+import { ConsignmentInsights } from '../components/consignment-insights';
 import { ServerListPager, ServerListSearch, ServerPage, useServerPager } from '../components/server-pager';
 import { ListExport } from '../components/list-export';
 import { usePortalDialog } from '../components/portal-dialog';
@@ -37,7 +38,7 @@ type Reseller = {
   contactName?: string | null; phone?: string | null; location?: string | null;
   priceTier: 'RETAIL' | 'RESELLER' | 'WHOLESALE';
   creditLimit: string | number; isActive: boolean;
-  openConsignments: number; unitsHeld: number; owed: number; overdue: number;
+  openConsignments: number; unitsHeld: number; valueOut: number; owed: number; overdue: number;
 };
 
 type Customer = {
@@ -198,7 +199,7 @@ export default function ResellersPage() {
     if (!token) return;
     const confirmed = await dialog.confirm({
       title: 'Delete Reseller',
-      message: `Delete ${reseller.name}? A reseller with consignment history cannot be deleted — deactivate instead so the record survives.`,
+      message: `Delete ${reseller.name}? Their orders and pickups stay on record; they go back to retail pricing.`,
       confirmLabel: 'Delete',
       danger: true,
     });
@@ -280,9 +281,11 @@ export default function ResellersPage() {
               <article className="portal-stat-card">
                 <p>Overdue pickups</p>
                 <h3>{totalOverdue}</h3>
-                <span className="portal-stat-note">past the three-day return</span>
+                <span className="portal-stat-note">past their due date</span>
               </article>
             </div>
+
+            {hasPermission(profile, 'consignment.read') ? <ConsignmentInsights token={token} title="How consignments are doing" defaultOpen={false} /> : null}
 
             {showForm && (canCreate || canUpdate) ? (
               <article className="portal-card">
@@ -387,7 +390,7 @@ export default function ResellersPage() {
                       <div className="portal-list-row">
                         <div>
                           <strong>
-                            {reseller.code} · {reseller.name}
+                            {reseller.code ? `${reseller.code} · ` : null}{reseller.name}
                             {reseller.isActive ? '' : ' (inactive)'}
                           </strong>
                           <p className="portal-muted">
@@ -405,9 +408,12 @@ export default function ResellersPage() {
                             View performance
                           </Link>
                         )}>
-                          <Link href={`/portal/consignments?resellerId=${reseller.id}`} className="portal-inline-btn">
+                          <Link href={`/portal/consignments?customer=${reseller.id}`} className="portal-inline-btn">
                             Pickups
                           </Link>
+                          {hasPermission(profile, 'consignment.create') ? (
+                            <Link href={`/portal/consignments/new?customer=${reseller.id}`} className="portal-inline-btn">New pickup</Link>
+                          ) : null}
                           {canUpdate ? (
                             <>
                               <button type="button" className="portal-inline-btn"

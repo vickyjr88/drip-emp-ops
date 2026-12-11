@@ -1,16 +1,32 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { ConsignmentStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { SalesPostingService } from '../sales-posting/sales-posting.service';
-import { CreateConsignmentDto, SettleConsignmentDto } from './dto/consignment.dto';
+import { AlertsService } from '../alerts/alerts.service';
+import { CreateConsignmentDto, ReturnConsignmentDto, SellConsignmentDto } from './dto/consignment.dto';
 import { ConsignmentQueryDto } from './dto/consignment-query.dto';
+import { ConsignmentAnalyticsQueryDto } from './dto/consignment-analytics-query.dto';
+import { PickupFact, byProduct, byReseller, figures, heldOn, pickupMoney } from './consignment.metrics';
 import { customerDisplayName } from '../customer/customer-name';
-import { nextReference } from '../common/next-reference';
+import { nextReference, retryOnDuplicateReference } from '../common/next-reference';
 import { containsAny, paginate, searchOr } from '../common/pagination.util';
 import { priceForTier } from '../common/price-for-tier';
+import { buildPickupSlip } from '../common/pickup-slip';
+import { realEmail } from '../common/contact-email';
+import { windowForDate } from '../daily-report/daily-report.window';
 
 /** The agreed holding period before unsold stock is due back. */
 export const HOLDING_DAYS = 3;
+
+const CLOSED_ORDERS = ['CANCELLED', 'REFUNDED'] as const;
+
+const ORDERS_SELECT = {
+  select: {
+    id: true, orderNumber: true, status: true, total: true, amountPaid: true, placedAt: true,
+    lines: { select: { variantId: true, quantity: true, unitPrice: true, lineTotal: true } },
+  },
+  orderBy: { placedAt: 'asc' },
+} satisfies Prisma.Consignment$ordersArgs;
 
 const INCLUDE = {
   customer: {
@@ -23,34 +39,56 @@ const INCLUDE = {
   lines: {
     include: {
       variant: {
-        select: { id: true, sku: true, name: true, product: { select: { name: true, brand: true } } },
+        select: {
+          id: true, sku: true, name: true,
+          product: { select: { id: true, name: true, brand: true, featuredImageUrl: true, imageUrls: true } },
+        },
       },
     },
   },
   payments: { orderBy: { receivedAt: 'asc' } },
+  orders: ORDERS_SELECT,
 } satisfies Prisma.ConsignmentInclude;
+
+type Row = Prisma.ConsignmentGetPayload<{ include: typeof INCLUDE }>;
+
+const num = (v: Prisma.Decimal | number | null | undefined) => Number(v ?? 0);
+
+function imageOf(product: { featuredImageUrl: string | null; imageUrls: Prisma.JsonValue | string[] }): string | null {
+  const gallery = Array.isArray(product.imageUrls) ? (product.imageUrls as string[]) : [];
+  return product.featuredImageUrl || gallery[0] || null;
+}
+
+const moneyOf = (row: { soldValue: Prisma.Decimal; amountPaid: Prisma.Decimal; orders: Array<{ status: string; total: Prisma.Decimal; amountPaid: Prisma.Decimal }> }) => ({
+  soldValue: num(row.soldValue),
+  amountPaid: num(row.amountPaid),
+  orders: row.orders.map((o) => ({ status: o.status, total: num(o.total), amountPaid: num(o.amountPaid) })),
+});
 
 @Injectable()
 export class ConsignmentService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly posting: SalesPostingService,
+    @Optional() private readonly alerts?: AlertsService,
   ) {}
 
-  private async nextReference(tx: Prisma.TransactionClient) {
-    return nextReference(tx.consignment, 'reference', 'CON');
-  }
-
   /**
-   * Hands goods to a reseller.
+   * Hands goods to a reseller to show or sell.
    *
-   * The stock moves off the shop floor into the consignment bucket rather than
-   * leaving entirely: it is still owned, and it either comes back or gets paid
-   * for. Keeping it out of `quantity` is what stops the same pair being sold
-   * over the counter while it sits in someone else's shop.
+   * Nothing is sold yet, so no order is made: the stock moves off the shop floor into the consignment bucket (still owned, not sellable
+   * over the counter) until the reseller reports it sold, which makes the order, or brings it back, which cancels the pickup.
    */
   async create(dto: CreateConsignmentDto, actor = 'system') {
-    return this.prisma.$transaction(async (tx) => {
+    // The same size entered twice is one line.
+    const wanted = new Map<string, { variantId: string; quantity: number; unitPrice?: number }>();
+    for (const line of dto.lines) {
+      const seen = wanted.get(line.variantId);
+      if (seen) seen.quantity += line.quantity;
+      else wanted.set(line.variantId, { ...line });
+    }
+
+    const created = await retryOnDuplicateReference(() => this.prisma.$transaction(async (tx) => {
       const [customer, store] = await Promise.all([
         tx.customer.findUnique({ where: { id: dto.customerId } }),
         tx.store.findUnique({ where: { id: dto.storeId } }),
@@ -70,11 +108,12 @@ export class ConsignmentService {
 
       const tier = dto.priceTier ?? customer.priceTier;
       const variants = await tx.productVariant.findMany({
-        where: { id: { in: dto.lines.map((line) => line.variantId) } },
+        where: { id: { in: [...wanted.keys()] } },
+        include: { product: { select: { name: true } } },
       });
       const byId = new Map(variants.map((variant) => [variant.id, variant]));
 
-      const lines = dto.lines.map((line) => {
+      const lines = [...wanted.values()].map((line) => {
         const variant = byId.get(line.variantId);
         if (!variant) throw new NotFoundException(`Variant ${line.variantId} not found`);
         // Fixed now: a price rise next month does not change what is owed on
@@ -102,13 +141,17 @@ export class ConsignmentService {
         }
       }
 
+      // A date on its own means "by the end of that day" in the shop.
       const due = dto.dueDate
-        ? new Date(dto.dueDate)
+        ? /^\d{4}-\d{2}-\d{2}$/.test(dto.dueDate)
+          ? new Date(windowForDate(dto.dueDate).end.getTime() - 1)
+          : new Date(dto.dueDate)
         : new Date(Date.now() + HOLDING_DAYS * 24 * 60 * 60 * 1000);
+      if (Number.isNaN(due.getTime())) throw new BadRequestException(`${dto.dueDate} is not a date.`);
 
       const consignment = await tx.consignment.create({
         data: {
-          reference: await this.nextReference(tx),
+          reference: await nextReference(tx.consignment, 'reference', 'CON'),
           customerId: dto.customerId,
           storeId: dto.storeId,
           priceTier: tier,
@@ -118,10 +161,10 @@ export class ConsignmentService {
           createdBy: actor,
           lines: { create: lines },
         },
-        include: INCLUDE,
       });
 
-      for (const line of dto.lines) {
+      for (const line of wanted.values()) {
+        const variant = byId.get(line.variantId)!;
         await this.moveStock(tx, {
           variantId: line.variantId,
           storeId: dto.storeId,
@@ -129,11 +172,15 @@ export class ConsignmentService {
           direction: 'OUT',
           reference: consignment.reference,
           actor,
+          label: `${variant.product.name} ${variant.name}`,
         });
       }
 
       return consignment;
-    });
+    }));
+
+    for (const variantId of wanted.keys()) void this.alerts?.checkLowStock(variantId, dto.storeId);
+    return this.findOne(created.id);
   }
 
   /**
@@ -148,31 +195,25 @@ export class ConsignmentService {
     params: {
       variantId: string; storeId: string; quantity: number;
       direction: 'OUT' | 'RETURN' | 'SOLD';
-      reference: string; actor: string;
+      reference: string; actor: string; label?: string;
     },
   ) {
-    const level = await tx.stockLevel.findUnique({
-      where: { variantId_storeId: { variantId: params.variantId, storeId: params.storeId } },
-    });
+    const key = { variantId_storeId: { variantId: params.variantId, storeId: params.storeId } };
+    const level = await tx.stockLevel.findUnique({ where: key });
+    const movement = (type: 'CONSIGNMENT_OUT' | 'CONSIGNMENT_RETURN' | 'CONSIGNMENT_SOLD', quantity: number) =>
+      tx.stockMovement.create({
+        data: { variantId: params.variantId, storeId: params.storeId, type, quantity, reference: params.reference, createdBy: params.actor },
+      });
 
     if (params.direction === 'OUT') {
       const onFloor = level?.quantity ?? 0;
       if (onFloor < params.quantity) {
         throw new BadRequestException(
-          `Only ${onFloor} on the shop floor; cannot send out ${params.quantity}.`,
+          `Only ${onFloor} of ${params.label ?? 'this item'} on the shop floor; cannot send out ${params.quantity}.`,
         );
       }
-      await tx.stockLevel.update({
-        where: { variantId_storeId: { variantId: params.variantId, storeId: params.storeId } },
-        data: { quantity: { decrement: params.quantity }, onConsignment: { increment: params.quantity } },
-      });
-      await tx.stockMovement.create({
-        data: {
-          variantId: params.variantId, storeId: params.storeId,
-          type: 'CONSIGNMENT_OUT', quantity: -params.quantity,
-          reference: params.reference, createdBy: params.actor,
-        },
-      });
+      await tx.stockLevel.update({ where: key, data: { quantity: { decrement: params.quantity }, onConsignment: { increment: params.quantity } } });
+      await movement('CONSIGNMENT_OUT', -params.quantity);
       return;
     }
 
@@ -185,41 +226,14 @@ export class ConsignmentService {
 
     if (params.direction === 'RETURN') {
       // Comes back to the shop floor, so it is sellable again.
-      await tx.stockLevel.update({
-        where: { variantId_storeId: { variantId: params.variantId, storeId: params.storeId } },
-        data: { quantity: { increment: params.quantity }, onConsignment: { decrement: params.quantity } },
-      });
-      await tx.stockMovement.create({
-        data: {
-          variantId: params.variantId, storeId: params.storeId,
-          type: 'CONSIGNMENT_RETURN', quantity: params.quantity,
-          reference: params.reference, createdBy: params.actor,
-        },
-      });
+      await tx.stockLevel.update({ where: key, data: { quantity: { increment: params.quantity }, onConsignment: { decrement: params.quantity } } });
+      await movement('CONSIGNMENT_RETURN', params.quantity);
       return;
     }
 
     // SOLD: it leaves for good, so only the consignment bucket drops.
-    await tx.stockLevel.update({
-      where: { variantId_storeId: { variantId: params.variantId, storeId: params.storeId } },
-      data: { onConsignment: { decrement: params.quantity } },
-    });
-    await tx.stockMovement.create({
-      data: {
-        variantId: params.variantId, storeId: params.storeId,
-        type: 'CONSIGNMENT_SOLD', quantity: -params.quantity,
-        reference: params.reference, createdBy: params.actor,
-      },
-    });
-  }
-
-  /** Cost of goods a reseller reported sold, off the balance sheet. */
-  private async postConsignmentCost(
-    tx: Prisma.TransactionClient, variantId: string, storeId: string, quantity: number, reference: string,
-  ) {
-    const variant = await tx.productVariant.findUnique({ where: { id: variantId } });
-    if (!variant?.costKes) return;
-    await this.posting.postConsignmentCost({ variantId, storeId, quantity, reference }, tx);
+    await tx.stockLevel.update({ where: key, data: { onConsignment: { decrement: params.quantity } } });
+    await movement('CONSIGNMENT_SOLD', -params.quantity);
   }
 
   /** Value a reseller is holding that is neither paid for nor returned. */
@@ -228,196 +242,174 @@ export class ConsignmentService {
       where: { customerId, status: 'OPEN' },
       include: { lines: true },
     });
-    return open.reduce((sum, consignment) => {
-      const held = consignment.lines.reduce(
-        (lineSum, line) =>
-          lineSum + (line.quantityOut - line.quantitySold - line.quantityReturned) * Number(line.unitPrice),
-        0,
-      );
-      return sum + held;
-    }, 0);
+    return open.reduce(
+      (sum, consignment) => sum + consignment.lines.reduce((n, line) => n + heldOn(line) * Number(line.unitPrice), 0),
+      0,
+    );
+  }
+
+  /** The pickup, held against anyone else changing it until this is done: two taps must not sell the same pair twice. */
+  private async lockOpen(tx: Prisma.TransactionClient, id: string) {
+    await tx.$queryRaw`SELECT id FROM "Consignment" WHERE id = ${id} FOR UPDATE`;
+    const consignment = await tx.consignment.findUnique({
+      where: { id },
+      include: { lines: { include: { variant: { include: { product: { select: { name: true } } } } } }, customer: true },
+    });
+    if (!consignment) throw new NotFoundException(`Consignment ${id} not found`);
+    if (consignment.status !== 'OPEN') {
+      const how: Record<ConsignmentStatus, string> = { OPEN: 'open', SETTLED: 'closed as sold', CANCELLED: 'cancelled', WRITTEN_OFF: 'written off' };
+      throw new BadRequestException(`${consignment.reference} is already ${how[consignment.status]}.`);
+    }
+    return consignment;
+  }
+
+  /** Closes a pickup once nothing is out: sold if anything sold, otherwise cancelled. */
+  private async closeIfDone(tx: Prisma.TransactionClient, id: string, reason?: string) {
+    const lines = await tx.consignmentLine.findMany({ where: { consignmentId: id } });
+    const stillOut = lines.reduce((sum, line) => sum + heldOn(line), 0);
+    if (stillOut === 0) {
+      const sold = lines.some((line) => line.quantitySold > 0);
+      await tx.consignment.update({
+        where: { id },
+        data: { status: sold ? ConsignmentStatus.SETTLED : ConsignmentStatus.CANCELLED, closedAt: new Date(), ...(reason ? { closeReason: reason } : {}) },
+      });
+    }
+    return stillOut;
   }
 
   /**
-   * Records what a reseller sold and what came back.
+   * The reseller sold some or all of what they were holding: those pairs become an order, and any that came back go on the shelf.
    *
-   * Sold and returned are reported together because that is how a reseller
-   * settles: they arrive with money for some pairs and the rest in a bag.
+   * Nothing is counted twice:
+   *  - stock: the pairs leave the consignment bucket as sold. The order takes nothing off the shop floor, because they are not on it;
+   *  - cost of goods: booked once, as the order's own cost entry;
+   *  - money: lives on the order. Paid in full it is Delivered (they already have the goods); otherwise it is Unpaid until it is.
    */
-  async settle(id: string, dto: SettleConsignmentDto, actor = 'system') {
-    return this.prisma.$transaction(async (tx) => {
-      const consignment = await tx.consignment.findUnique({ where: { id }, include: { lines: true } });
-      if (!consignment) throw new NotFoundException(`Consignment ${id} not found`);
-      if (consignment.status !== 'OPEN') {
-        throw new BadRequestException(`${consignment.reference} is already ${consignment.status.toLowerCase()}.`);
-      }
+  async sell(id: string, dto: SellConsignmentDto, actor = 'system', canPay = false) {
+    const paying = Number(dto.payment?.amount ?? 0);
+    if (paying > 0 && !canPay) throw new ForbiddenException('Recording the money needs permission to record payments. Create the order without a payment.');
 
-      let soldValueAdded = 0;
+    const result = await retryOnDuplicateReference(() => this.prisma.$transaction(async (tx) => {
+      const consignment = await this.lockOpen(tx, id);
 
-      for (const entry of dto.lines) {
+      const entries = dto.lines ?? consignment.lines.filter((l) => heldOn(l) > 0).map((l) => ({ lineId: l.id, sold: heldOn(l), returned: 0, unitPrice: undefined }));
+      if (new Set(entries.map((e) => e.lineId)).size !== entries.length) throw new BadRequestException('Each item can only be reported once.');
+
+      const reported = entries.map((entry) => {
         const line = consignment.lines.find((item) => item.id === entry.lineId);
-        if (!line) throw new NotFoundException(`Line ${entry.lineId} is not on this consignment`);
-
+        if (!line) throw new NotFoundException(`Line ${entry.lineId} is not on ${consignment.reference}`);
         const sold = entry.sold ?? 0;
         const returned = entry.returned ?? 0;
-        if (sold === 0 && returned === 0) continue;
-
-        const stillHeld = line.quantityOut - line.quantitySold - line.quantityReturned;
-        if (sold + returned > stillHeld) {
-          throw new BadRequestException(
-            `${line.description}: only ${stillHeld} still unaccounted for, but ${sold + returned} reported.`,
-          );
+        if (sold + returned > heldOn(line)) {
+          throw new BadRequestException(`${line.variant.product.name} ${line.variant.name}: only ${heldOn(line)} still with them, but ${sold + returned} reported.`);
         }
-
-        if (sold > 0) {
-          await this.moveStock(tx, {
-            variantId: line.variantId, storeId: consignment.storeId, quantity: sold,
-            direction: 'SOLD', reference: consignment.reference, actor,
-          });
-          soldValueAdded += sold * Number(line.unitPrice);
-          // Reported sold means the goods are gone: their cost leaves
-          // inventory now, not when the pickup was issued.
-          await this.postConsignmentCost(tx, line.variantId, consignment.storeId, sold, consignment.reference);
-        }
-        if (returned > 0) {
-          await this.moveStock(tx, {
-            variantId: line.variantId, storeId: consignment.storeId, quantity: returned,
-            direction: 'RETURN', reference: consignment.reference, actor,
-          });
-        }
-
-        await tx.consignmentLine.update({
-          where: { id: line.id },
-          data: {
-            quantitySold: { increment: sold },
-            quantityReturned: { increment: returned },
-          },
-        });
-      }
-
-      if (dto.amountPaid && dto.amountPaid > 0) {
-        const payment = await tx.consignmentPayment.create({
-          data: {
-            consignmentId: id,
-            amount: new Prisma.Decimal(dto.amountPaid),
-            method: dto.method || 'CASH',
-            reference: dto.reference,
-            receivedBy: actor,
-          },
-        });
-        await this.posting.postConsignmentPayment(payment.id, tx);
-      }
-
-      // Closed only when nothing is still out with them.
-      const lines = await tx.consignmentLine.findMany({ where: { consignmentId: id } });
-      const stillOut = lines.reduce(
-        (sum, line) => sum + (line.quantityOut - line.quantitySold - line.quantityReturned),
-        0,
-      );
-      const soldValue = Number(consignment.soldValue) + soldValueAdded;
-      const paid = Number(consignment.amountPaid) + (dto.amountPaid ?? 0);
-
-      const updated = await tx.consignment.update({
-        where: { id },
-        data: {
-          soldValue: new Prisma.Decimal(soldValue),
-          amountPaid: new Prisma.Decimal(paid),
-          ...(stillOut === 0
-            ? { status: ConsignmentStatus.SETTLED, closedAt: new Date() }
-            : {}),
-        },
-        include: INCLUDE,
+        return { line, sold, returned, unitPrice: entry.unitPrice ?? Number(line.unitPrice) };
       });
 
-      // Same derived shape findOne returns, so a caller does not have to
-      // re-fetch to learn what is still out.
-      return this.decorate(updated);
-    });
-  }
+      const sales = reported.filter((r) => r.sold > 0);
+      if (!sales.length) throw new BadRequestException('Nothing is marked as sold. To take pairs back, use "Came back".');
 
-  /**
-   * The reseller keeps what is still out: those pairs become an order at the prices agreed on the pickup.
-   *
-   * Nothing is counted twice, which is the whole point of doing it here rather than by hand:
-   *  - stock: the pairs leave the consignment bucket as sold (the same movement settle writes). The order takes nothing off the shop floor,
-   *    because the pairs are not on it;
-   *  - cost of goods: booked once, as the order's own cost entry, so marking the order delivered later finds it already there;
-   *  - money owed: lives on the order from now. The pickup's sold value is left alone, so the pickup does not also claim it. What the
-   *    reseller already paid on the pickup stays on the pickup (it was booked as revenue when it came in).
-   * A pickup with nothing left out has nothing to convert; one that is now fully accounted for closes as settled.
-   */
-  async convertToOrder(id: string, actor = 'system') {
-    return this.prisma.$transaction(async (tx) => {
-      const consignment = await tx.consignment.findUnique({
-        where: { id }, include: { lines: { include: { variant: true } }, customer: true },
-      });
-      if (!consignment) throw new NotFoundException(`Consignment ${id} not found`);
-      if (consignment.status !== 'OPEN') {
-        throw new BadRequestException(`${consignment.reference} is already ${consignment.status.toLowerCase()}.`);
-      }
-
-      const kept = consignment.lines
-        .map((line) => ({ line, quantity: line.quantityOut - line.quantitySold - line.quantityReturned }))
-        .filter((entry) => entry.quantity > 0);
-      if (!kept.length) throw new BadRequestException(`Nothing is still out on ${consignment.reference}.`);
-
-      const orderLines = kept.map(({ line, quantity }) => {
-        const price = Number(line.unitPrice);
-        return {
-          variantId: line.variantId,
-          description: `${line.variant.name} (${line.variant.sku})`,
-          quantity,
-          unitPrice: new Prisma.Decimal(price),
-          listPrice: new Prisma.Decimal(price),
-          discount: new Prisma.Decimal(0),
-          lineTotal: new Prisma.Decimal(price * quantity),
-          fulfillmentType: 'STOCK' as const,
-        };
-      });
-      const total = orderLines.reduce((sum, line) => sum + Number(line.lineTotal), 0);
+      const total = sales.reduce((sum, r) => sum + r.unitPrice * r.sold, 0);
+      if (paying > total + 0.001) throw new BadRequestException(`That is more than the ${total.toLocaleString()} for what was sold.`);
+      const settled = paying >= total - 0.001;
       const customer = consignment.customer;
+      const now = new Date();
 
       const order = await tx.order.create({
         data: {
           orderNumber: await nextReference(tx.order, 'orderNumber', 'DE'),
           storeId: consignment.storeId,
           customerId: consignment.customerId,
+          consignmentId: consignment.id,
           channel: 'CONSIGNMENT',
           priceTier: consignment.priceTier,
           customerName: customerDisplayName(customer),
           customerPhone: customer.phone || undefined,
-          notes: `Converted from pickup ${consignment.reference}: the reseller kept what was still out.`,
+          customerEmail: realEmail(customer.email) ?? undefined,
+          notes: `Sold from pickup ${consignment.reference}.`,
           subtotal: new Prisma.Decimal(total),
-          discount: new Prisma.Decimal(0),
-          shipping: new Prisma.Decimal(0),
           total: new Prisma.Decimal(total),
+          status: settled ? 'DELIVERED' : 'PENDING',
+          fulfilledAt: settled ? now : null,
+          amountPaid: new Prisma.Decimal(paying),
           createdBy: actor,
-          lines: { create: orderLines },
+          lines: {
+            create: sales.map(({ line, sold, unitPrice }) => ({
+              variantId: line.variantId,
+              description: line.description,
+              quantity: sold,
+              unitPrice: new Prisma.Decimal(unitPrice),
+              listPrice: line.unitPrice,
+              discount: new Prisma.Decimal(0),
+              lineTotal: new Prisma.Decimal(unitPrice * sold),
+              fulfillmentType: 'STOCK' as const,
+            })),
+          },
         },
-        include: { lines: true },
       });
 
-      for (const { line, quantity } of kept) {
-        await this.moveStock(tx, {
-          variantId: line.variantId, storeId: consignment.storeId, quantity,
-          direction: 'SOLD', reference: consignment.reference, actor,
-        });
-        await tx.consignmentLine.update({ where: { id: line.id }, data: { quantitySold: { increment: quantity } } });
+      for (const { line, sold, returned } of reported) {
+        const move = { variantId: line.variantId, storeId: consignment.storeId, reference: consignment.reference, actor };
+        if (sold > 0) await this.moveStock(tx, { ...move, quantity: sold, direction: 'SOLD' });
+        if (returned > 0) await this.moveStock(tx, { ...move, quantity: returned, direction: 'RETURN' });
+        if (sold > 0 || returned > 0) {
+          await tx.consignmentLine.update({ where: { id: line.id }, data: { quantitySold: { increment: sold }, quantityReturned: { increment: returned } } });
+        }
       }
-      // The pairs have left: their cost goes now, as the order's own entry (see above).
+
+      // The pairs have left for good: their cost goes now, as the order's own entry.
       await this.posting.postOrderCost(order.id, tx);
 
-      await tx.consignment.update({
-        where: { id },
-        data: {
-          status: ConsignmentStatus.SETTLED,
-          closedAt: new Date(),
-          notes: [consignment.notes, `Converted to order ${order.orderNumber} (${kept.reduce((n, k) => n + k.quantity, 0)} pair(s)).`].filter(Boolean).join('\n'),
-        },
-      });
+      if (paying > 0) {
+        const payment = await tx.orderPayment.create({
+          data: { orderId: order.id, amount: new Prisma.Decimal(paying), method: dto.payment!.method || 'MPESA', reference: dto.payment!.reference, receivedBy: actor },
+        });
+        await this.posting.postOrderPayment(payment.id, tx);
+      }
 
-      return { orderId: order.id, orderNumber: order.orderNumber, total, pairs: kept.reduce((n, k) => n + k.quantity, 0) };
+      const stillOut = await this.closeIfDone(tx, consignment.id);
+
+      return {
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        total,
+        paid: paying,
+        pairs: sales.reduce((n, r) => n + r.sold, 0),
+        returned: reported.reduce((n, r) => n + r.returned, 0),
+        stillOut,
+      };
+    }));
+
+    return result;
+  }
+
+  /**
+   * Pairs that came back unsold. With no lines, everything still out: the pickup is cancelled (or closed as sold, if some of it had
+   * already sold). No order is ever made for these.
+   */
+  async returnPairs(id: string, dto: ReturnConsignmentDto, actor = 'system') {
+    await this.prisma.$transaction(async (tx) => {
+      const consignment = await this.lockOpen(tx, id);
+      const entries = dto.lines ?? consignment.lines.filter((l) => heldOn(l) > 0).map((l) => ({ lineId: l.id, quantity: heldOn(l) }));
+      if (!entries.length) throw new BadRequestException(`Nothing is still out on ${consignment.reference}.`);
+      if (new Set(entries.map((e) => e.lineId)).size !== entries.length) throw new BadRequestException('Each item can only be reported once.');
+
+      for (const entry of entries) {
+        const line = consignment.lines.find((item) => item.id === entry.lineId);
+        if (!line) throw new NotFoundException(`Line ${entry.lineId} is not on ${consignment.reference}`);
+        if (entry.quantity > heldOn(line)) {
+          throw new BadRequestException(`${line.variant.product.name} ${line.variant.name}: only ${heldOn(line)} still with them.`);
+        }
+        await this.moveStock(tx, {
+          variantId: line.variantId, storeId: consignment.storeId, quantity: entry.quantity,
+          direction: 'RETURN', reference: consignment.reference, actor,
+        });
+        await tx.consignmentLine.update({ where: { id: line.id }, data: { quantityReturned: { increment: entry.quantity } } });
+      }
+
+      await this.closeIfDone(tx, id, dto.reason?.trim() || undefined);
     });
+    return this.findOne(id);
   }
 
   async findAll(query: ConsignmentQueryDto) {
@@ -432,7 +424,7 @@ export class ConsignmentService {
       // fetch.
       ...(overdueOnly ? { status: ConsignmentStatus.OPEN, dueDate: { lt: new Date() } } : {}),
       ...searchOr(search, (term) =>
-        containsAny(['reference', 'customer.businessName', 'customer.firstName', 'customer.lastName', 'store.name'], term),
+        containsAny(['reference', 'customer.businessName', 'customer.firstName', 'customer.lastName', 'customer.phone', 'store.name'], term),
       ),
     };
 
@@ -446,115 +438,161 @@ export class ConsignmentService {
     return { ...page, items: page.items.map((row) => this.decorate(row)) };
   }
 
-  /** Totals for the dashboard cards -- computed in SQL, not by summing a full fetch. */
+  /** Totals for the cards at the top of the screen: what is out and owed right now. */
   async stats() {
     const now = new Date();
-    const [open, overdueCount] = await Promise.all([
+    const [open, overdueCount, legacy, orders] = await Promise.all([
       this.prisma.consignment.findMany({
         where: { status: ConsignmentStatus.OPEN },
-        select: { soldValue: true, amountPaid: true, lines: { select: { quantityOut: true, quantitySold: true, quantityReturned: true } } },
+        select: { lines: { select: { quantityOut: true, quantitySold: true, quantityReturned: true, unitPrice: true } } },
       }),
       this.prisma.consignment.count({
         where: { status: ConsignmentStatus.OPEN, dueDate: { lt: now } },
       }),
+      this.prisma.consignment.aggregate({ _sum: { soldValue: true, amountPaid: true } }),
+      this.prisma.order.aggregate({
+        where: { consignmentId: { not: null }, status: { notIn: [...CLOSED_ORDERS] } },
+        _sum: { total: true, amountPaid: true },
+      }),
     ]);
 
-    const unitsHeld = open.reduce(
-      (sum, row) =>
-        sum + row.lines.reduce((lineSum, line) => lineSum + (line.quantityOut - line.quantitySold - line.quantityReturned), 0),
-      0,
-    );
-    const owed = open.reduce((sum, row) => sum + (Number(row.soldValue) - Number(row.amountPaid)), 0);
-
-    return { unitsHeld, owed, overdue: overdueCount };
+    const lines = open.flatMap((row) => row.lines);
+    return {
+      openPickups: open.length,
+      unitsHeld: lines.reduce((sum, line) => sum + heldOn(line), 0),
+      valueOut: lines.reduce((sum, line) => sum + heldOn(line) * num(line.unitPrice), 0),
+      owed: num(legacy._sum.soldValue) - num(legacy._sum.amountPaid) + num(orders._sum.total) - num(orders._sum.amountPaid),
+      overdue: overdueCount,
+    };
   }
 
   /**
    * What happened with resellers in a window, as opposed to stats() above,
-   * which is always "what is out right now" regardless of period. A day/week/
-   * month view wants activity -- pickups issued and cash actually collected in
-   * that window -- not the live exposure a period filter cannot sensibly
-   * apply to.
+   * which is always "what is out right now" regardless of period.
    */
   async activity(from?: string, to?: string, storeId?: string) {
-    const issuedWhere: Prisma.ConsignmentWhereInput = {
-      ...(storeId ? { storeId } : {}),
-      ...(from || to
-        ? {
-            issuedAt: {
-              ...(from ? { gte: new Date(from) } : {}),
-              ...(to ? { lte: new Date(`${to}T23:59:59.999Z`) } : {}),
-            },
-          }
-        : {}),
-    };
+    const between = from || to
+      ? { ...(from ? { gte: new Date(from) } : {}), ...(to ? { lte: new Date(`${to}T23:59:59.999Z`) } : {}) }
+      : undefined;
 
-    const [issued, collected] = await Promise.all([
+    const [issued, onPickups, onOrders] = await Promise.all([
       this.prisma.consignment.aggregate({
-        where: issuedWhere,
+        where: { ...(storeId ? { storeId } : {}), ...(between ? { issuedAt: between } : {}) },
         _count: { _all: true },
         _sum: { totalValue: true },
       }),
       this.prisma.consignmentPayment.aggregate({
-        where: {
-          ...(storeId ? { consignment: { storeId } } : {}),
-          ...(from || to
-            ? {
-                receivedAt: {
-                  ...(from ? { gte: new Date(from) } : {}),
-                  ...(to ? { lte: new Date(`${to}T23:59:59.999Z`) } : {}),
-                },
-              }
-            : {}),
-        },
+        where: { ...(storeId ? { consignment: { storeId } } : {}), ...(between ? { receivedAt: between } : {}) },
+        _sum: { amount: true },
+      }),
+      this.prisma.orderPayment.aggregate({
+        where: { order: { consignmentId: { not: null }, ...(storeId ? { storeId } : {}) }, ...(between ? { receivedAt: between } : {}) },
         _sum: { amount: true },
       }),
     ]);
 
     return {
       pickupsIssued: issued._count._all,
-      valueIssued: Number(issued._sum.totalValue ?? 0),
-      collected: Number(collected._sum.amount ?? 0),
+      valueIssued: num(issued._sum.totalValue),
+      collected: num(onPickups._sum.amount) + num(onOrders._sum.amount),
     };
   }
 
-  /** Adds the figures every caller wants: what is still out, and the balance. */
-  private decorate<T extends {
-    status: string; dueDate: Date | null; soldValue: Prisma.Decimal; amountPaid: Prisma.Decimal;
-    customer: { businessName: string | null; firstName: string; lastName: string };
-    lines: Array<{ quantityOut: number; quantitySold: number; quantityReturned: number }>;
-  }>(row: T) {
-    const stillOut = row.lines.reduce(
-      (sum, line) => sum + (line.quantityOut - line.quantitySold - line.quantityReturned),
-      0,
-    );
+  /**
+   * How consignments turn out, for the pickups taken in a stretch of time: across resellers and wholesalers, or for one of them.
+   * "Of what they took then, how much sold, came back or is still out, and what has it earned."
+   */
+  async analytics(query: ConsignmentAnalyticsQueryDto, now = new Date()) {
+    const { from, to, customerId, storeId, priceTier } = query;
+    for (const key of [from, to]) {
+      if (key && new Date(`${key}T00:00:00Z`).toISOString().slice(0, 10) !== key) throw new BadRequestException(`${key} is not a real date.`);
+    }
+    if (from && to && to < from) throw new BadRequestException('The end date is before the start date.');
+
+    const rows = await this.prisma.consignment.findMany({
+      where: {
+        ...(customerId ? { customerId } : {}),
+        ...(storeId ? { storeId } : {}),
+        ...(priceTier ? { priceTier } : {}),
+        ...(from || to ? { issuedAt: { ...(from ? { gte: windowForDate(from).start } : {}), ...(to ? { lt: windowForDate(to).end } : {}) } } : {}),
+      },
+      include: INCLUDE,
+      orderBy: { issuedAt: 'desc' },
+    });
+
+    const facts: PickupFact[] = rows.map((row) => ({
+      id: row.id, status: row.status, issuedAt: row.issuedAt, closedAt: row.closedAt, dueDate: row.dueDate,
+      ...moneyOf(row),
+      customer: {
+        id: row.customer.id, name: customerDisplayName(row.customer), code: row.customer.code,
+        priceTier: row.customer.priceTier, phone: row.customer.phone,
+      },
+      lines: row.lines.map((l) => ({
+        quantityOut: l.quantityOut, quantitySold: l.quantitySold, quantityReturned: l.quantityReturned, unitPrice: num(l.unitPrice),
+        productId: l.variant.product.id, name: l.variant.product.name, imageUrl: imageOf(l.variant.product),
+      })),
+    }));
+
+    return {
+      from: from ?? null,
+      to: to ?? null,
+      summary: figures(facts, now),
+      resellers: byReseller(facts, now),
+      products: byProduct(facts),
+      pickups: customerId ? rows.slice(0, 100).map((row) => this.decorate(row, now)) : [],
+    };
+  }
+
+  /** Adds the figures every caller wants: what is still out, and the money. */
+  private decorate(row: Row, now = new Date()) {
+    const count = (of: (l: Row['lines'][number]) => number) => row.lines.reduce((sum, line) => sum + of(line), 0);
+    const money = pickupMoney(moneyOf(row));
     return {
       ...row,
       // The screens and the CSV show who has the stock; the customer record only holds the pieces of that name.
       customer: { ...row.customer, name: customerDisplayName(row.customer) },
-      unitsStillOut: stillOut,
-      balance: Number(row.soldValue) - Number(row.amountPaid),
-      isOverdue: row.status === 'OPEN' && !!row.dueDate && row.dueDate.getTime() < Date.now(),
+      unitsOut: count((l) => l.quantityOut),
+      unitsSold: count((l) => l.quantitySold),
+      unitsReturned: count((l) => l.quantityReturned),
+      // Written-off pairs are gone: nothing is still out on a closed pickup.
+      unitsStillOut: row.status === 'OPEN' ? count(heldOn) : 0,
+      valueOut: row.status === 'OPEN' ? count((l) => heldOn(l) * num(l.unitPrice)) : 0,
+      soldTotal: money.sold,
+      paidTotal: money.paid,
+      balance: money.owed,
+      isOverdue: row.status === 'OPEN' && !!row.dueDate && row.dueDate.getTime() < now.getTime(),
     };
   }
 
   async findOne(id: string) {
     const consignment = await this.prisma.consignment.findUnique({ where: { id }, include: INCLUDE });
     if (!consignment) throw new NotFoundException(`Consignment ${id} not found`);
-    return this.decorate(consignment);
+    const slip = consignment.status === 'OPEN'
+      ? buildPickupSlip({
+          reference: consignment.reference,
+          storeName: consignment.store.name,
+          issuedAt: consignment.issuedAt,
+          dueDate: consignment.dueDate,
+          name: customerDisplayName(consignment.customer),
+          phone: consignment.customer.phone,
+          lines: consignment.lines.filter((l) => heldOn(l) > 0).map((l) => ({
+            name: l.variant.product.name,
+            size: l.variant.name.trim().toLowerCase() === l.variant.product.name.trim().toLowerCase() ? null : l.variant.name,
+            quantity: heldOn(l),
+            unitPrice: num(l.unitPrice),
+          })),
+        })
+      : null;
+    return { ...this.decorate(consignment), slip };
   }
 
   /** Writes off what a reseller never returned or paid for. */
   async writeOff(id: string, reason: string, actor = 'system') {
-    return this.prisma.$transaction(async (tx) => {
-      const consignment = await tx.consignment.findUnique({ where: { id }, include: { lines: true } });
-      if (!consignment) throw new NotFoundException(`Consignment ${id} not found`);
-      if (consignment.status !== 'OPEN') {
-        throw new BadRequestException(`${consignment.reference} is already ${consignment.status.toLowerCase()}.`);
-      }
+    await this.prisma.$transaction(async (tx) => {
+      const consignment = await this.lockOpen(tx, id);
 
       for (const line of consignment.lines) {
-        const stillOut = line.quantityOut - line.quantitySold - line.quantityReturned;
+        const stillOut = heldOn(line);
         if (stillOut <= 0) continue;
         // The goods are gone: drop them from the consignment bucket and record
         // it as damage so the loss is visible rather than silently vanishing.
@@ -577,12 +615,11 @@ export class ConsignmentService {
         );
       }
 
-      const written = await tx.consignment.update({
+      await tx.consignment.update({
         where: { id },
-        data: { status: ConsignmentStatus.WRITTEN_OFF, closedAt: new Date(), notes: reason },
-        include: INCLUDE,
+        data: { status: ConsignmentStatus.WRITTEN_OFF, closedAt: new Date(), closeReason: reason },
       });
-      return this.decorate(written);
     });
+    return this.findOne(id);
   }
 }

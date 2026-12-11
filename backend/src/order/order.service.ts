@@ -18,6 +18,7 @@ import { buildReceipt, Receipt } from '../common/receipt';
 import { realEmail } from '../common/contact-email';
 import { AlertsService } from '../alerts/alerts.service';
 import { applyVoucher, normaliseVoucherCode } from '../voucher/voucher.rules';
+import { releaseFromConsignment } from '../consignment/consignment.release';
 
 /** What an order is read with wherever it is shown or messaged about. */
 export const ORDER_INCLUDE = {
@@ -44,6 +45,7 @@ export const ORDER_INCLUDE = {
     },
   },
   payments: { orderBy: { receivedAt: 'asc' } },
+  consignment: { select: { id: true, reference: true } },
 } satisfies Prisma.OrderInclude;
 const INCLUDE = ORDER_INCLUDE;
 
@@ -368,7 +370,12 @@ export class OrderService {
             tx,
           );
         }
+        // Pairs sold from a pickup were not sold after all.
+        if (order.consignmentId) await releaseFromConsignment(tx, order.consignmentId, order.lines);
       });
+
+      // Their cost was booked when the pickup was reported sold, so it comes back off the books.
+      if (order.consignmentId) await this.posting.reverseOrderCost(id);
 
       // Outside the transaction above: LedgerService.reverseJournal opens its
       // own internal $transaction and cannot be nested inside another one. A
@@ -479,6 +486,8 @@ export class OrderService {
       const paid = Number(order.amountPaid) + dto.amount;
       const settled = paid >= Number(order.total) - 0.001;
       const transitioningToPaid = settled && order.status === 'PENDING';
+      // Sold from a pickup: the customer has had the goods all along, so paying it off finishes it. There is nothing to pack or send.
+      const handedOver = transitioningToPaid && Boolean(order.consignmentId);
 
       const updated = await tx.order.update({
         where: { id },
@@ -486,7 +495,8 @@ export class OrderService {
           amountPaid: new Prisma.Decimal(paid),
           // Settling in full moves a pending order on; a part payment leaves
           // it where it is.
-          ...(transitioningToPaid ? { status: OrderStatus.PAID } : {}),
+          ...(transitioningToPaid ? { status: handedOver ? OrderStatus.DELIVERED : OrderStatus.PAID } : {}),
+          ...(handedOver ? { fulfilledAt: new Date() } : {}),
         },
         include: INCLUDE,
       });
@@ -498,6 +508,7 @@ export class OrderService {
       return updated;
     });
 
+    // A pickup sale goes straight to Delivered and is not a website conversion, so it is not counted here.
     const transitionedToPaid = updated.status === 'PAID' && order.status !== 'PAID';
 
     // WhatsApp orders specifically, per the notification scope -- an in-store

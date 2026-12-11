@@ -1,0 +1,31 @@
+/* The parts only pickups need. The rest is the order screen's (pord-*, pline-*), the itemised list (items.css) and the portal's own. */
+.con-chips { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.con-row-title { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
+.con-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.con-actions > * { min-height: 46px; display: inline-flex; align-items: center; justify-content: center; text-decoration: none; }
+.con-facts { margin: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px 20px; }
+.con-facts dt { font-size: 11px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: #5a617f; }
+.con-facts dd { margin: 3px 0 0; font-size: 14px; overflow-wrap: anywhere; }
+.con-holding { margin: 12px 0 0; padding: 10px 14px; border-radius: 8px; background: #f3f3f4; font-size: 13px; }
+.con-holding.is-late { background: #fff7e6; color: #7a4b00; }
+
+/* Six figures sit better in threes. */
+.srp-tiles.con-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+/* Reporting back: for each item, how many sold and how many came home. */
+.con-report { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.con-report-line { border: 1px solid var(--eef-border); border-radius: 8px; padding: 12px; display: grid; gap: 12px; background: #fff; }
+.con-report-head { display: flex; gap: 12px; align-items: flex-start; }
+.con-report-head > div { display: grid; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+.con-report-controls { display: flex; flex-wrap: wrap; gap: 14px 20px; align-items: flex-end; }
+.con-report-controls > div, .con-report-controls > label { display: grid; gap: 4px; }
+.con-report-controls span { font-size: 10px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase; color: #5a617f; }
+.con-report-controls .pline-price input { width: 130px; }
+.con-quick { margin-bottom: 12px; }
+
+@media (max-width: 760px) {
+  .srp-tiles.con-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .con-actions > * { flex: 1 1 100%; }
+  .con-report-controls > .pline-price { flex: 1 1 100%; }
+  .con-report-controls .pline-price input { width: 100%; }
+}

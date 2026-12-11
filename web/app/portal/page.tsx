@@ -100,6 +100,7 @@ export default function PortalPage() {
   const [lowStock, setLowStock] = useState<StockRow[]>([]);
   const [recentOrders, setRecentOrders] = useState<OrderRow[]>([]);
   const [consignmentCount, setConsignmentCount] = useState<number | null>(null);
+  const [overduePickups, setOverduePickups] = useState(0);
   const [resellerCount, setResellerCount] = useState<number | null>(null);
   const [customerCount, setCustomerCount] = useState<number | null>(null);
   // What needs a person today: each row is a count and where to go to deal with it. A source the role cannot read is simply not asked.
@@ -135,8 +136,9 @@ export default function PortalPage() {
       // one row (if any) at the cost of one row, and .total is the number the
       // nav card actually wants.
       if (hasPermission(nextProfile, 'consignment.read')) {
-        const page = await apiRequest<{ total: number }>('/consignments?take=1', { method: 'GET' }, authToken);
-        setConsignmentCount(typeof page?.total === 'number' ? page.total : null);
+        const pickups = await apiRequest<{ openPickups: number; overdue: number }>('/consignments/stats', { method: 'GET' }, authToken);
+        setConsignmentCount(typeof pickups?.openPickups === 'number' ? pickups.openPickups : null);
+        setOverduePickups(pickups?.overdue ?? 0);
       }
       if (hasPermission(nextProfile, 'customer.read')) {
         const [customerPage, resellerPage] = await Promise.all([
@@ -253,6 +255,9 @@ export default function PortalPage() {
       : []),
     ...(summary && summary.outstanding > 0
       ? [{ key: 'owing', label: 'Money owed on part-paid orders', detail: 'Take the balance from the order', count: 1, figure: formatMoney(summary.outstanding), href: '/portal/orders' }]
+      : []),
+    ...(overduePickups > 0
+      ? [{ key: 'pickups', label: 'Pickups past their due date', detail: 'Ask what sold, or get the pairs back', count: overduePickups, href: '/portal/consignments?overdue=1' }]
       : []),
     ...(todoInputs && todoInputs.awaitingSupplier > 0
       ? [{ key: 'supplier', label: 'Orders waiting on a supplier', detail: 'Bought in for the customer and not handed over yet', count: todoInputs.awaitingSupplier, href: '/portal/orders?awaitingSupplier=1' }]

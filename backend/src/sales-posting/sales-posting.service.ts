@@ -172,6 +172,17 @@ export class SalesPostingService {
     return tx ? run(tx) : this.prisma.$transaction(run);
   }
 
+  /** Takes an order's cost entry back off the books, for pairs that turned out not to be sold. */
+  async reverseOrderCost(orderId: string) {
+    const entries = await this.prisma.journalEntry.findMany({
+      where: { source: JournalSource.SALES, sourceId: orderId, memo: { contains: 'cost of goods' }, status: { not: 'REVERSED' } },
+    });
+    for (const entry of entries) {
+      // The reversal carries the same words in its memo; it is not itself a cost to take back.
+      if (!entry.memo?.startsWith('Reversal of')) await this.ledger.reverseJournal(entry.id, 'system');
+    }
+  }
+
   /**
    * Posts a reseller's payment against a pickup.
    *

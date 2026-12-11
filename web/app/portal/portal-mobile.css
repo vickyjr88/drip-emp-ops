@@ -177,9 +177,9 @@ td.m-only { display: none; }
   .lp-page.is-portal [role="tablist"] > * { flex: none; white-space: nowrap; }
 
   /* A page's own tab strip (buttons straight under the top bar): one scrolling row, not a heap of wrapped buttons. */
-  .lp-page.is-portal .portal-workspace-body > .portal-action-row { flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding-bottom: 2px; }
-  .lp-page.is-portal .portal-workspace-body > .portal-action-row::-webkit-scrollbar { display: none; }
-  .lp-page.is-portal .portal-workspace-body > .portal-action-row > * { flex: none; white-space: nowrap; }
+  .lp-page.is-portal .portal-workspace-body > .portal-action-row:not(.m-order-top) { flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; padding-bottom: 2px; }
+  .lp-page.is-portal .portal-workspace-body > .portal-action-row:not(.m-order-top)::-webkit-scrollbar { display: none; }
+  .lp-page.is-portal .portal-workspace-body > .portal-action-row:not(.m-order-top) > * { flex: none; white-space: nowrap; }
 
   /* ---- Filters behind one button; a row's secondary actions behind More ---- */
   .lp-page.is-portal .list-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
@@ -267,7 +267,7 @@ td.m-only { display: none; }
   table.is-stack tr.is-total { flex-direction: row; justify-content: space-between; }
   table.is-stack tr.is-total td { width: auto; display: block; }
   .m-order-top { flex-wrap: wrap; align-items: center; gap: 8px; }
-  .m-order-chips { display: flex; gap: 8px; align-items: center; }
+  .m-order-chips { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-width: 0; }
   .m-order-actions { flex: 1 1 auto; }
   /* A form that rises from the bottom of the screen, over the page, instead of appearing somewhere below. */
   .m-sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 45; max-height: 82vh; overflow-y: auto; border-radius: 16px 16px 0 0 !important; box-shadow: 0 -8px 30px rgba(0, 0, 0, 0.25); padding-bottom: calc(14px + env(safe-area-inset-bottom)) !important; }

@@ -10,6 +10,7 @@ import { TierTag, type Tier } from '../../components/customer-picker';
 import { realEmail } from '../../../lib/contact-email';
 import { formatDateTime } from '../../accounting/lib';
 import { CustomerInsights } from './customer-insights';
+import { ConsignmentInsights } from '../../components/consignment-insights';
 
 type Customer = {
   id: string;
@@ -345,6 +346,8 @@ export default function CustomerDetailClient({ customerId }: { customerId: strin
             {hasPermission(profile, 'order.read') ? (
               <CustomerInsights customerId={customer.id} token={token} customerName={`${customer.firstName} ${customer.lastName}`} />
             ) : null}
+
+            {customer.priceTier !== 'RETAIL' && hasPermission(profile, 'consignment.read') ? <ConsignmentInsights token={token} customerId={customer.id} /> : null}
 
             <div className="portal-detail-grid">
               <CollapseCard title="Contact & Identity" summary={customer.phone} defaultOpen>

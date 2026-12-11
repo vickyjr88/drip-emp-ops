@@ -3,7 +3,8 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Permissions } from '../auth/decorators/permissions.decorator';
 import { buildPermissionKey } from '../auth/permissions/permission.util';
 import { ConsignmentService } from './consignment.service';
-import { CreateConsignmentDto, SettleConsignmentDto } from './dto/consignment.dto';
+import { CreateConsignmentDto, ReturnConsignmentDto, SellConsignmentDto } from './dto/consignment.dto';
+import { ConsignmentAnalyticsQueryDto } from './dto/consignment-analytics-query.dto';
 import { ConsignmentQueryDto } from './dto/consignment-query.dto';
 
 @ApiBearerAuth()
@@ -41,21 +42,29 @@ export class ConsignmentController {
     return this.service.activity(from, to, storeId);
   }
 
+  @Get('analytics')
+  @Permissions(buildPermissionKey('Consignment', 'read'))
+  analytics(@Query() query: ConsignmentAnalyticsQueryDto) {
+    return this.service.analytics(query);
+  }
+
   @Get(':id')
   @Permissions(buildPermissionKey('Consignment', 'read'))
   findOne(@Param('id') id: string) { return this.service.findOne(id); }
 
-  @Post(':id/settle')
-  @Permissions(buildPermissionKey('Consignment', 'update'))
-  settle(@Param('id') id: string, @Body() dto: SettleConsignmentDto, @Req() request: any) {
-    return this.service.settle(id, dto, request?.user?.email || 'system');
+  // Creates an order, so it needs the right to do that as well as to change a pickup. Money taken with it needs the right to record payments.
+  @Post(':id/sell')
+  @Permissions(buildPermissionKey('Consignment', 'update'), buildPermissionKey('Order', 'create'))
+  sell(@Param('id') id: string, @Body() dto: SellConsignmentDto, @Req() request: any) {
+    const canPay = (request?.user?.permissions ?? []).includes(buildPermissionKey('OrderPayment', 'create'));
+    return this.service.sell(id, dto, request?.user?.email || 'system', canPay);
   }
 
-  // Creates an order, so it needs the right to do that as well as to change a pickup.
-  @Post(':id/convert-to-order')
-  @Permissions(buildPermissionKey('Consignment', 'update'), buildPermissionKey('Order', 'create'))
-  convertToOrder(@Param('id') id: string, @Req() request: any) {
-    return this.service.convertToOrder(id, request?.user?.email || 'system');
+  // Pairs back unsold; with no lines, the whole pickup is called off.
+  @Post(':id/return')
+  @Permissions(buildPermissionKey('Consignment', 'update'))
+  returnPairs(@Param('id') id: string, @Body() dto: ReturnConsignmentDto, @Req() request: any) {
+    return this.service.returnPairs(id, dto, request?.user?.email || 'system');
   }
 
   @Patch(':id/write-off')

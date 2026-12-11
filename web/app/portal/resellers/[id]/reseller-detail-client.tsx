@@ -16,6 +16,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { EliteLayout } from '../../../components/elite-layout';
 import { PortalShell } from '../../components/portal-shell';
 import { ListThumb } from '../../components/list-thumb';
+import { ConsignmentInsights } from '../../components/consignment-insights';
 import { useErrorState } from '../../components/notifications';
 import {
   AuthProfile, TOKEN_KEY, apiRequest, canReadRbacFor, formatDateTime, formatMoney,
@@ -200,7 +201,7 @@ export default function ResellerDetailClient({ resellerId }: { resellerId: strin
             tourPermissions={profile.permissions || []}
             tourIsAdmin={profile.role === 'ADMIN' || (profile.roles || []).some((r) => r.name === 'ADMIN')}
             pageTitle={reseller.name}
-            pageSubtitle={`${reseller.code} · ${reseller.priceTier.toLowerCase()} pricing`}
+            pageSubtitle={[reseller.code, `${reseller.priceTier.toLowerCase()} pricing`].filter(Boolean).join(" · ")}
             email={profile.email}
             roleLabel={roleLabelFor(profile)}
             permissionCount={profile.permissions?.length || 0}
@@ -214,6 +215,8 @@ export default function ResellerDetailClient({ resellerId }: { resellerId: strin
             <Link href="/portal/resellers" className="portal-inline-btn" style={{ marginBottom: 12, display: 'inline-flex', width: 'fit-content' }}>
               ← All resellers
             </Link>
+
+            {hasPermission(profile, 'consignment.read') ? <ConsignmentInsights token={token} customerId={resellerId} /> : null}
 
             <div className="portal-stat-grid">
               <div className="portal-stat"><span>Their own orders</span><h3>{summary.ownOrders}</h3></div>
@@ -287,7 +290,7 @@ export default function ResellerDetailClient({ resellerId }: { resellerId: strin
 
             <article className="portal-card">
               <h2 style={{ marginTop: 0 }}>Their own orders</h2>
-              <p className="portal-muted" style={{ marginTop: 0 }}>Purchases this reseller made for themselves, not referred sales.</p>
+              <p className="portal-muted" style={{ marginTop: 0 }}>Purchases this reseller made, including pairs sold from their pickups. Not referred sales.</p>
               <OrderList orders={performance.ownOrders} emptyLabel="This reseller hasn't placed an order of their own yet." />
             </article>
 

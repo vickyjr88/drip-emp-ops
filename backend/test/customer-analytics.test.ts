@@ -110,13 +110,12 @@ db('orders rung up under their number without linking them are included and mark
   } finally { await done(w); }
 });
 
-db('a reseller’s pickup: pairs reported sold count once, pairs turned into an order count once, and what is owed and still out is shown', async () => {
+db('a reseller’s pickup: pairs recorded sold on the pickup (before sales became orders) count once, pairs sold into an order count once, and what is owed and still out is shown', async () => {
   const w = await world();
   try {
     await w.prisma.stockLevel.create({ data: { variantId: w.shoe42.id, storeId: w.store.id, quantity: 20 } });
     const posting = { postConsignmentPayment: async () => undefined, postOrderCost: async () => undefined } as any;
     const consignments = new ConsignmentService(w.prisma as any, posting);
-    (consignments as any).postConsignmentCost = async () => undefined;
     const issue = async (quantity: number) => w.prisma.$transaction(async (tx) => {
       const c = await tx.consignment.create({ data: { reference: `${TAG}-C${quantity}`, customerId: w.customer.id, storeId: w.store.id, totalValue: quantity * 3000, lines: { create: [{ variantId: w.shoe42.id, description: 'EUR 42', quantityOut: quantity, unitPrice: 3000 }] } }, include: { lines: true } });
       await (consignments as any).moveStock(tx, { variantId: w.shoe42.id, storeId: w.store.id, quantity, direction: 'OUT', reference: c.reference, actor: 'test' });
@@ -124,13 +123,19 @@ db('a reseller’s pickup: pairs reported sold count once, pairs turned into an 
     });
 
     const kept = await issue(5);
-    await consignments.settle(kept.id, { lines: [{ lineId: kept.lines[0].id, sold: 2 }], amountPaid: 4000, method: 'CASH' } as any);
-    await consignments.convertToOrder(kept.id);
+    // As the old screen recorded it: two reported sold and part paid, on the pickup itself.
+    await w.prisma.$transaction(async (tx) => {
+      await (consignments as any).moveStock(tx, { variantId: w.shoe42.id, storeId: w.store.id, quantity: 2, direction: 'SOLD', reference: kept.reference, actor: 'test' });
+      await tx.consignmentLine.update({ where: { id: kept.lines[0].id }, data: { quantitySold: 2 } });
+      await tx.consignment.update({ where: { id: kept.id }, data: { soldValue: 6000, amountPaid: 4000, payments: { create: [{ amount: 4000, method: 'CASH' }] } } });
+    });
+    // And the rest, as it is done now: an order.
+    await consignments.sell(kept.id, {});
     await issue(3);
 
     const now = new Date();
     const r = await w.service.analytics(w.customer.id, {} as any, { withMargin: false }, now);
-    assert.deepEqual([r.summary.units, r.summary.spent, r.summary.purchases], [5, 15000, 2], '2 reported sold and 3 kept: five pairs, once');
+    assert.deepEqual([r.summary.units, r.summary.spent, r.summary.purchases], [5, 15000, 2], '2 recorded on the pickup and 3 sold into an order: five pairs, once');
     assert.deepEqual(r.history.map((h) => [h.kind, h.total, h.purchase]).sort(), [['ORDER', 9000, true], ['PICKUP', 6000, true]]);
     assert.equal(r.lifetime.owes, 11000, '6,000 reported sold less 4,000 paid, plus the 9,000 order');
     assert.deepEqual(r.lifetime.outOnPickup, { units: 3, value: 9000 });

@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { DEFAULT_ACCOUNT_CODES } from '../ledger/default-accounts';
+import { pickupMoney } from '../consignment/consignment.metrics';
 import { customerDisplayName } from '../customer/customer-name';
 
 const ROUNDING_TOLERANCE = 0.01;
@@ -522,6 +523,7 @@ export class FinancialReportsService {
         customer: { select: { id: true, businessName: true, firstName: true, lastName: true, phone: true } },
         store: { select: { id: true, name: true } },
         lines: true,
+        orders: { select: { status: true, total: true, amountPaid: true } },
       },
       orderBy: { issuedAt: 'asc' },
     });
@@ -531,7 +533,12 @@ export class FinancialReportsService {
       const unitsSold = consignment.lines.reduce((sum, line) => sum + line.quantitySold, 0);
       const unitsReturned = consignment.lines.reduce((sum, line) => sum + line.quantityReturned, 0);
       const unitsStillOut = unitsOut - unitsSold - unitsReturned;
-      const balance = Number(consignment.soldValue) - Number(consignment.amountPaid);
+      // Sales are orders now; the pickup's own figures only hold what was recorded before they were.
+      const money = pickupMoney({
+        soldValue: Number(consignment.soldValue),
+        amountPaid: Number(consignment.amountPaid),
+        orders: consignment.orders.map((o) => ({ status: o.status, total: Number(o.total), amountPaid: Number(o.amountPaid) })),
+      });
       const due = consignment.dueDate;
       const overdue = Boolean(due && due < cutoff && unitsStillOut > 0);
 
@@ -559,9 +566,9 @@ export class FinancialReportsService {
             0,
           ),
         ),
-        soldValue: round2(Number(consignment.soldValue)),
-        amountPaid: round2(Number(consignment.amountPaid)),
-        balance: round2(balance),
+        soldValue: money.sold,
+        amountPaid: money.paid,
+        balance: money.owed,
         overdue,
       };
     });

@@ -81,6 +81,8 @@ type Props = {
   /** The person is not a customer: the order is rung up under a typed name and number. */
   onWalkIn?: () => void;
   autoFocus?: boolean;
+  /** What the customer is being chosen for, in the wording of the add button. */
+  noun?: string;
 };
 
 function parseError(error: unknown): { message: string; existing?: PickedCustomer } {
@@ -94,7 +96,7 @@ function parseError(error: unknown): { message: string; existing?: PickedCustome
   }
 }
 
-export function CustomerPicker({ token, value, onChange, canCreate, canTag, initialQuery = '', startCreating = null, onWalkIn, autoFocus }: Props) {
+export function CustomerPicker({ token, value, onChange, canCreate, canTag, initialQuery = '', startCreating = null, onWalkIn, autoFocus, noun = 'order' }: Props) {
   const [query, setQuery] = useState(initialQuery);
   const [creating, setCreating] = useState<ReturnType<typeof splitTyped> | null>(startCreating ? { firstName: '', lastName: '', phone: '', email: '', ...startCreating } : null);
 
@@ -106,6 +108,7 @@ export function CustomerPicker({ token, value, onChange, canCreate, canTag, init
         token={token}
         initial={creating}
         canTag={canTag}
+        noun={noun}
         onCancel={() => setCreating(null)}
         onCreated={(customer) => { setCreating(null); onChange(customer); }}
       />
@@ -200,7 +203,7 @@ function SelectedCustomer({ token, customer, canTag, onChange, onClear }: { toke
 }
 
 /** Adds a customer without leaving the order. */
-function NewCustomer({ token, initial, canTag, onCancel, onCreated }: { token: string; initial: ReturnType<typeof splitTyped>; canTag: boolean; onCancel: () => void; onCreated: (c: PickedCustomer) => void }) {
+function NewCustomer({ token, initial, canTag, noun, onCancel, onCreated }: { token: string; initial: ReturnType<typeof splitTyped>; canTag: boolean; noun: string; onCancel: () => void; onCreated: (c: PickedCustomer) => void }) {
   const [form, setForm] = useState({ ...initial, tier: 'RETAIL' as Tier, businessName: '' });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -269,7 +272,7 @@ function NewCustomer({ token, initial, canTag, onCancel, onCreated }: { token: s
         </div>
       ) : null}
       <div className="pform-actions">
-        <button type="button" className="portal-primary-btn" disabled={busy} onClick={() => void submit()}>{busy ? 'Adding…' : 'Add and use for this order'}</button>
+        <button type="button" className="portal-primary-btn" disabled={busy} onClick={() => void submit()}>{busy ? 'Adding…' : `Add and use for this ${noun}`}</button>
       </div>
     </div>
   );

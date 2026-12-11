@@ -48,6 +48,7 @@ type Payment = {
 };
 
 type Order = {
+  consignment?: { id: string; reference: string } | null;
   id: string; orderNumber: string; status: string; channel: string; priceTier: string;
   voucherCode?: string | null; voucherDiscount?: string | number;
   subtotal: string | number; discount: string | number; taxAmount: string | number; shipping: string | number;
@@ -451,6 +452,7 @@ export default function OrderDetailClient({ orderId }: { orderId: string }) {
               </Link>
               <div className="m-order-chips">
                 <span className="portal-chip">{order.status}</span>
+                {order.consignment ? <Link href={`/portal/consignments/${order.consignment.id}`} className="portal-chip">From pickup {order.consignment.reference}</Link> : null}
                 {isSourcing ? <span className="portal-chip is-danger">Sourcing</span> : null}
               </div>
               <RowActions className="m-order-actions">

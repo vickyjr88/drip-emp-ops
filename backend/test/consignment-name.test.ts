@@ -7,7 +7,7 @@ import { ConsignmentService } from '../src/consignment/consignment.service';
 const service = new ConsignmentService(null as any, null as any);
 const row = (customer: { businessName: string | null; firstName: string; lastName: string }) => ({
   status: 'OPEN', dueDate: null, soldValue: new Prisma.Decimal(0), amountPaid: new Prisma.Decimal(0),
-  customer, lines: [{ quantityOut: 3, quantitySold: 1, quantityReturned: 0 }],
+  customer, lines: [{ quantityOut: 3, quantitySold: 1, quantityReturned: 0, unitPrice: new Prisma.Decimal(3000) }], orders: [],
 });
 
 test('a trade customer is named by the business, a person by their own name', () => {

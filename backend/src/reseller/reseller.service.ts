@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { CreateResellerDto, UpdateResellerDto } from './dto/reseller.dto';
 import { ResellerQueryDto } from './dto/reseller-query.dto';
 import { customerDisplayName } from '../customer/customer-name';
+import { heldOn, pickupMoney } from '../consignment/consignment.metrics';
 import { containsAny, paginate, searchOr } from '../common/pagination.util';
 import { dailyTrend, trendSince } from '../common/daily-trend.util';
 import { withFirstLineImage } from '../common/cart-lead-image.util';
@@ -57,8 +58,8 @@ export class ResellerService {
   /**
    * Trade customers with what each is holding and owes.
    *
-   * Both figures come from the open consignments rather than a stored balance,
-   * so they cannot drift from the pickups they are derived from.
+   * Both figures come from the consignments and the orders made from them rather
+   * than a stored balance, so they cannot drift.
    */
   async findAll(query: ResellerQueryDto) {
     const { skip, take, search, includeInactive } = query;
@@ -75,7 +76,7 @@ export class ResellerService {
       (args) =>
         this.prisma.customer.findMany({
           where,
-          include: { consignments: { where: { status: 'OPEN' }, include: { lines: true } } },
+          include: { consignments: { include: { lines: true, orders: { select: { status: true, total: true, amountPaid: true } } } } },
           orderBy,
           ...args,
         }),
@@ -86,20 +87,22 @@ export class ResellerService {
 
     const now = Date.now();
     const items = page.items.map((customer) => {
-      const unitsHeld = customer.consignments.reduce(
+      const open = customer.consignments.filter((consignment) => consignment.status === 'OPEN');
+      const held = open.flatMap((consignment) => consignment.lines);
+      const unitsHeld = held.reduce((sum, line) => sum + heldOn(line), 0);
+      const valueOut = held.reduce((sum, line) => sum + heldOn(line) * Number(line.unitPrice), 0);
+      // What is owed outlives the pickup: it is on the orders made from it, whether or not the pickup is closed.
+      const owed = customer.consignments.reduce(
         (sum, consignment) =>
           sum +
-          consignment.lines.reduce(
-            (lineSum, line) => lineSum + (line.quantityOut - line.quantitySold - line.quantityReturned),
-            0,
-          ),
+          pickupMoney({
+            soldValue: Number(consignment.soldValue),
+            amountPaid: Number(consignment.amountPaid),
+            orders: consignment.orders.map((o) => ({ status: o.status, total: Number(o.total), amountPaid: Number(o.amountPaid) })),
+          }).owed,
         0,
       );
-      const owed = customer.consignments.reduce(
-        (sum, consignment) => sum + Number(consignment.soldValue) - Number(consignment.amountPaid),
-        0,
-      );
-      const overdue = customer.consignments.filter(
+      const overdue = open.filter(
         (consignment) => consignment.dueDate && consignment.dueDate.getTime() < now,
       ).length;
 
@@ -109,8 +112,9 @@ export class ResellerService {
         // The screens read `name`; keep supplying it so a trade account still
         // shows its shop name rather than a blank surname.
         name: customerDisplayName(customer),
-        openConsignments: consignments.length,
+        openConsignments: consignments.filter((consignment) => consignment.status === 'OPEN').length,
         unitsHeld,
+        valueOut,
         owed,
         overdue,
       };
@@ -290,7 +294,7 @@ export class ResellerService {
     });
     if (open > 0) {
       throw new BadRequestException(
-        `This trade account has ${open} open consignment(s). Settle or write them off first, or deactivate instead.`,
+        `This trade account has ${open} open consignment(s). Record what sold or came back first, or deactivate instead.`,
       );
     }
     return this.prisma.customer.update({
