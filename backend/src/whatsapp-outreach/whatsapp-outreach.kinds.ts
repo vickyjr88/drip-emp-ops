@@ -17,14 +17,34 @@
  *   google_review  Thank you for shopping with Drip Emporium ... leave us a rating and review on Google Maps ... (link in the text)
  *   shoe_variety   We have a wide range of shoes including sneakers, casuals, officials, ladies and kids' shoes ... dripemporium.store
  *   shop_location  At Drip Emporium we bring you quality affordable shoes ... Dubai Merchants Mall shop F53, along Ronald Ngala Street ...
+ *
+ * Offer messages take the first name only ({{1}}) and are tied to a voucher: they can be sent only while that voucher is live.
+ *
+ *   drip_jamhuri_offer  Hi {{1}}, happy Jamhuri Day from Drip Emporium! 🇰🇪 Get KES 500 off your order with code JAMHURI500 until
+ *                       midnight on Monday 14 December. Shop at https://dripemporium.store or show the code in our shop. Reply STOP to opt out.
  */
-export type OutreachKind = 'APP' | 'GROUP' | 'REVIEW' | 'GOOGLE_REVIEW' | 'SHOE_RANGE' | 'LOCATION';
+export type OutreachKind = 'APP' | 'GROUP' | 'REVIEW' | 'GOOGLE_REVIEW' | 'SHOE_RANGE' | 'LOCATION' | 'JAMHURI';
 
-export const OUTREACH_KINDS: OutreachKind[] = ['APP', 'GROUP', 'REVIEW', 'GOOGLE_REVIEW', 'SHOE_RANGE', 'LOCATION'];
+export const OUTREACH_KINDS: OutreachKind[] = ['APP', 'GROUP', 'REVIEW', 'GOOGLE_REVIEW', 'SHOE_RANGE', 'LOCATION', 'JAMHURI'];
+
+/** Templates with one variable, the first name, and no link. */
+export const NAME_ONLY_KINDS: OutreachKind[] = ['JAMHURI'];
+
+/** Offer messages: each names a voucher code, and is sent only while that voucher is live (active, started, not ended). */
+export const OFFER_VOUCHER: Partial<Record<OutreachKind, string>> = { JAMHURI: 'JAMHURI500' };
+
+/** The template's variables for one person: none, the first name, or the first name and the link. */
+export const templateParams = (kind: OutreachKind, firstName: string | null | undefined, link: string | null): string[] => {
+  if (FIXED_TEXT_KINDS.includes(kind)) return [];
+  if (NAME_ONLY_KINDS.includes(kind)) return [greetingName(firstName)];
+  return [greetingName(firstName), link as string];
+};
 
 /** Templates whose text is complete as approved: they take no name and no link, so none is looked up or sent. */
 export const FIXED_TEXT_KINDS: OutreachKind[] = ['GOOGLE_REVIEW', 'SHOE_RANGE', 'LOCATION'];
 export const hasVariables = (kind: OutreachKind): boolean => !FIXED_TEXT_KINDS.includes(kind);
+/** True for messages that carry a link from the site content (and so cannot be sent until it is set). */
+export const needsLink = (kind: OutreachKind): boolean => hasVariables(kind) && !NAME_ONLY_KINDS.includes(kind);
 
 export const KIND_LABELS: Record<OutreachKind, string> = {
   APP: 'Download the app',
@@ -33,6 +53,7 @@ export const KIND_LABELS: Record<OutreachKind, string> = {
   GOOGLE_REVIEW: 'Rate us on Google (full message)',
   SHOE_RANGE: 'Our range of shoes',
   LOCATION: 'Where to find us',
+  JAMHURI: 'Jamhuri Day offer: KES 500 off with JAMHURI500',
 };
 
 export const DEFAULT_APP_URL = 'https://play.google.com/store/apps/details?id=com.dripemporium.app';
@@ -47,6 +68,7 @@ export const templateFor = (kind: OutreachKind): string =>
     GOOGLE_REVIEW: process.env.WHATSAPP_TEMPLATE_GOOGLE_REVIEW || 'google_review',
     SHOE_RANGE: process.env.WHATSAPP_TEMPLATE_SHOE_RANGE || 'shoe_variety',
     LOCATION: process.env.WHATSAPP_TEMPLATE_LOCATION || 'shop_location',
+    JAMHURI: process.env.WHATSAPP_TEMPLATE_JAMHURI || 'drip_jamhuri_offer',
   })[kind];
 
 /** Only web links are sent: whatever is stored in the site content is used in a message to a customer. */

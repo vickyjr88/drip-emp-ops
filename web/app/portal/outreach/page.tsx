@@ -1,8 +1,9 @@
 "use client";
 
 /**
- * WhatsApp outreach: pick customers, pick one of the three approved messages (download the app, join the WhatsApp
- * group, rate us on Google) and send it through the WhatsApp Business number. Each customer is shown with the messages
+ * WhatsApp outreach: pick an approved message (download the app, join the group, rate us, an offer...) and who gets it,
+ * either customers or the subscribed WhatsApp contacts (people who messaged the shop), and send it through the WhatsApp
+ * Business number. Each customer is shown with the messages
  * they have already received, and a message already sent to someone is skipped unless "send again" is ticked.
  */
 
@@ -18,14 +19,18 @@ import {
   AuthProfile, TOKEN_KEY, apiRequest, canReadRbacFor, formatDateTime, hasPermission, loadProfile, roleLabelFor,
 } from '../accounting/lib';
 
-type Kind = 'APP' | 'GROUP' | 'REVIEW' | 'GOOGLE_REVIEW' | 'SHOE_RANGE' | 'LOCATION';
-type KindStatus = { kind: Kind; label: string; template: string; link: string | null; linkReady: boolean; fixedText?: boolean };
-type Status = { configured: boolean; kinds: KindStatus[] };
+type Kind = 'APP' | 'GROUP' | 'REVIEW' | 'GOOGLE_REVIEW' | 'SHOE_RANGE' | 'LOCATION' | 'JAMHURI';
+type KindStatus = { kind: Kind; label: string; template: string; link: string | null; linkReady: boolean; fixedText?: boolean; nameOnly?: boolean };
+type Offer = { code: string; endsAt: string | null; live: boolean };
+type Status = { configured: boolean; kinds: KindStatus[]; offers?: Partial<Record<Kind, Offer>>; sendWindowOpen?: boolean; dailyCap?: number; sentToday?: number };
+type Audience = 'customers' | 'contacts';
+type ContactRecipient = { id: string; phone: string; name: string | null; subscribedAt: string; lastMessageAt: string; sent: Partial<Record<Kind, string>> };
+type Row = { id: string; title: string; sub: string; sent: Partial<Record<Kind, string>> };
 type Recipient = {
   id: string; firstName: string; lastName: string; email: string; phone: string;
   createdAt: string; sent: Partial<Record<Kind, string>>;
 };
-type SendResult = { customerId: string; name: string; phone: string | null; outcome: 'SENT' | 'FAILED' | 'SKIPPED'; detail?: string };
+type SendResult = { customerId?: string; contactId?: string; name: string; phone: string | null; outcome: 'SENT' | 'FAILED' | 'SKIPPED'; detail?: string };
 type Totals = { sent: number; failed: number; skipped: number; problems: SendResult[] };
 type HistoryRow = {
   id: string; kind: Kind; template: string; phone: string; status: 'SENT' | 'FAILED'; error?: string | null;
@@ -46,7 +51,9 @@ type FacebookRow = { id: string; fromName: string | null; message: string | null
 const STEP_LABEL = ['the app', 'the group', 'the rating request'];
 const DELIVERY_LABEL: Record<string, string> = { sent: 'Reached WhatsApp', delivered: 'Delivered', read: 'Read', failed: 'Not delivered' };
 
-const SHORT: Record<Kind, string> = { APP: 'App', GROUP: 'Group', REVIEW: 'Rating', GOOGLE_REVIEW: 'Review', SHOE_RANGE: 'Range', LOCATION: 'Location' };
+const SHORT: Record<Kind, string> = { APP: 'App', GROUP: 'Group', REVIEW: 'Rating', GOOGLE_REVIEW: 'Review', SHOE_RANGE: 'Range', LOCATION: 'Location', JAMHURI: 'Jamhuri offer' };
+const NAIROBI = { timeZone: 'Africa/Nairobi' } as const;
+const offerEnd = (iso: string | null) => (iso ? new Date(iso).toLocaleString('en-GB', { ...NAIROBI, weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' }) : 'no end date');
 const BATCH = 25;
 
 export default function OutreachPage() {
@@ -57,6 +64,7 @@ export default function OutreachPage() {
   const [profile, setProfile] = useState<AuthProfile | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
   const [kind, setKind] = useState<Kind>('APP');
+  const [audience, setAudience] = useState<Audience>('customers');
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [force, setForce] = useState(false);
   const [sending, setSending] = useState<{ done: number; total: number } | null>(null);
@@ -127,11 +135,34 @@ export default function OutreachPage() {
     },
     [token],
   );
-  const pager = useServerPager<Recipient, Record<string, never>>({ fetchPage: (params) => fetchPage(params), filters: {}, enabled: Boolean(token) });
+  const pager = useServerPager<Recipient, Record<string, never>>({ fetchPage: (params) => fetchPage(params), filters: {}, enabled: Boolean(token) && audience === 'customers' });
+
+  const fetchContactPage = useCallback(
+    async (params: { skip: number; take: number; search: string }): Promise<ServerPage<ContactRecipient>> => {
+      if (!token) return { items: [], total: 0, skip: params.skip, take: params.take };
+      const query = new URLSearchParams({ skip: String(params.skip), take: String(params.take) });
+      if (params.search) query.set('search', params.search);
+      return apiRequest<ServerPage<ContactRecipient>>(`/whatsapp-outreach/contacts?${query}`, { method: 'GET' }, token);
+    },
+    [token],
+  );
+  const contactPager = useServerPager<ContactRecipient, Record<string, never>>({ fetchPage: (params) => fetchContactPage(params), filters: {}, enabled: Boolean(token) && audience === 'contacts' });
+
+  const activePager = audience === 'customers' ? pager : contactPager;
+  const rows: Row[] = useMemo(
+    () =>
+      audience === 'customers'
+        ? pager.items.map((r) => ({ id: r.id, title: `${r.firstName} ${r.lastName}`.trim() || r.email, sub: `${r.phone} · ${r.email}`, sent: r.sent }))
+        : contactPager.items.map((c) => ({ id: c.id, title: c.name || c.phone, sub: `${c.phone} · subscribed ${formatDateTime(c.subscribedAt)}`, sent: c.sent })),
+    [audience, pager.items, contactPager.items],
+  );
+  const noun = audience === 'customers' ? 'customer' : 'contact';
 
   const current = status?.kinds.find((k) => k.kind === kind);
+  const offer = status?.offers?.[kind];
+  const offerBlocked = Boolean(offer && !offer.live);
   const canSend = hasPermission(profile, 'customer.update');
-  const names = useMemo(() => new Map(pager.items.map((r) => [r.id, `${r.firstName} ${r.lastName}`.trim()])), [pager.items]);
+  const names = useMemo(() => new Map(rows.map((r) => [r.id, r.title])), [rows]);
 
   const toggle = (id: string) => setSelected((prev) => {
     const next = new Set(prev);
@@ -139,16 +170,17 @@ export default function OutreachPage() {
     return next;
   });
 
-  const selectPage = () => setSelected((prev) => new Set(Array.from(prev).concat(pager.items.filter((r) => !r.sent[kind] || force).map((r) => r.id))));
+  const selectPage = () => setSelected((prev) => new Set(Array.from(prev).concat(rows.filter((r) => !r.sent[kind] || force).map((r) => r.id))));
 
   const selectUnsent = async () => {
     if (!token) return;
     try {
       const query = new URLSearchParams({ kind });
-      if (pager.search) query.set('search', pager.search);
-      const out = await apiRequest<{ ids: string[]; capped: boolean }>(`/whatsapp-outreach/unsent?${query}`, { method: 'GET' }, token);
+      if (activePager.search) query.set('search', activePager.search);
+      const path = audience === 'customers' ? '/whatsapp-outreach/unsent' : '/whatsapp-outreach/contacts/unsent';
+      const out = await apiRequest<{ ids: string[]; capped: boolean }>(`${path}?${query}`, { method: 'GET' }, token);
       setSelected(new Set(out.ids));
-      setFeedback(`${out.ids.length} customers have not received "${current?.label}" yet${out.capped ? ' (first 1000 shown)' : ''}.`);
+      setFeedback(`${out.ids.length} ${noun}s have not received "${current?.label}" yet${out.capped ? ' (first 1000 shown)' : ''}.`);
     } catch (error) {
       setErrorMessage(error);
     }
@@ -157,11 +189,12 @@ export default function OutreachPage() {
   const send = async () => {
     if (!token || !current || selected.size === 0) return;
     const ok = await dialog.confirm({
-      title: `Send "${current.label}" to ${selected.size} customer${selected.size === 1 ? '' : 's'}?`,
+      title: `Send "${current.label}" to ${selected.size} ${noun}${selected.size === 1 ? '' : 's'}?`,
       message: (
         <>
           This sends a real WhatsApp message from the Drip Emporium number using the <strong>{current.template}</strong> template.
-          {force ? ' Customers who already received it will get it again.' : ' Customers who already received it are skipped.'}
+          {force ? ` ${noun[0].toUpperCase()}${noun.slice(1)}s who already received it will get it again.` : ` ${noun[0].toUpperCase()}${noun.slice(1)}s who already received it are skipped.`}
+          {status?.dailyCap ? ` At most ${Math.max(0, status.dailyCap - (status.sentToday ?? 0))} more can go today; the rest are skipped for tomorrow.` : ''}
         </>
       ),
       confirmLabel: 'Send now',
@@ -176,8 +209,8 @@ export default function OutreachPage() {
       for (let i = 0; i < ids.length; i += BATCH) {
         const batch = ids.slice(i, i + BATCH);
         const out = await apiRequest<{ sent: number; failed: number; skipped: number; results: SendResult[] }>(
-          '/whatsapp-outreach/send',
-          { method: 'POST', body: JSON.stringify({ kind, customerIds: batch, force }) },
+          audience === 'customers' ? '/whatsapp-outreach/send' : '/whatsapp-outreach/send-contacts',
+          { method: 'POST', body: JSON.stringify(audience === 'customers' ? { kind, customerIds: batch, force } : { kind, contactIds: batch, force }) },
           token,
         );
         run.sent += out.sent; run.failed += out.failed; run.skipped += out.skipped;
@@ -191,7 +224,8 @@ export default function OutreachPage() {
       setTotals(run);
       setSelected(new Set());
       void loadHistory(token);
-      pager.reload();
+      activePager.reload();
+      void apiRequest<Status>('/whatsapp-outreach/status', { method: 'GET' }, token).then(setStatus).catch(() => undefined);
     }
   };
 
@@ -257,7 +291,11 @@ export default function OutreachPage() {
                       <strong>{k.label}</strong>
                       <p className="portal-muted" style={{ margin: '2px 0 0' }}>
                         Template <code>{k.template}</code> ·{' '}
-                        {k.fixedText ? <>fixed message, the same for everyone</> : k.linkReady ? <>sends <a href={k.link ?? '#'} target="_blank" rel="noreferrer">{k.link}</a></> : (
+                        {status?.offers?.[k.kind] ? (
+                          status.offers[k.kind]!.live
+                            ? <>first name only · code {status.offers[k.kind]!.code} is live until {offerEnd(status.offers[k.kind]!.endsAt)}</>
+                            : <span style={{ color: 'var(--danger, #b42318)' }}>code {status.offers[k.kind]!.code} is not live, so this cannot be sent</span>
+                        ) : k.fixedText ? <>fixed message, the same for everyone</> : k.linkReady ? <>sends <a href={k.link ?? '#'} target="_blank" rel="noreferrer">{k.link}</a></> : (
                           <span style={{ color: 'var(--danger, #b42318)' }}>
                             no link yet — add it under <Link href="/portal/content">Site content</Link> &gt; Footer
                           </span>
@@ -272,9 +310,20 @@ export default function OutreachPage() {
             <article className="portal-card">
               <div className="portal-card-header-row">
                 <div>
-                  <h2 style={{ margin: 0 }}>2. Choose the customers</h2>
-                  <p className="portal-muted" style={{ margin: '4px 0 0' }}>
-                    {selected.size} selected. Each name shows which messages that customer has already received.
+                  <h2 style={{ margin: 0 }}>2. Choose who gets it</h2>
+                  <div className="portal-action-row" role="tablist" aria-label="Who to message" style={{ marginTop: 8, flexWrap: 'wrap', overflowX: 'visible' }}>
+                    {(['customers', 'contacts'] as Audience[]).map((a) => (
+                      <button key={a} type="button" role="tab" aria-selected={audience === a}
+                        className={audience === a ? 'portal-primary-btn' : 'portal-ghost-btn'}
+                        onClick={() => { setAudience(a); setSelected(new Set()); }}>
+                        {a === 'customers' ? 'Customers' : `People who messaged us${contactStats ? ` (${contactStats.subscribed} subscribed)` : ''}`}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="portal-muted" style={{ margin: '8px 0 0' }}>
+                    {selected.size} selected. {audience === 'customers'
+                      ? 'Each name shows which messages that customer has already received.'
+                      : 'Only people still subscribed are listed: anyone who replied STOP and every reseller, wholesaler or supplier is left out.'}
                   </p>
                 </div>
                 <div className="portal-action-row">
@@ -285,31 +334,33 @@ export default function OutreachPage() {
               </div>
 
               <div className="list-toolbar">
-                <ServerListSearch pager={pager} placeholder="Search name, phone or email…" />
+                {audience === 'customers'
+                  ? <ServerListSearch pager={pager} placeholder="Search name, phone or email…" />
+                  : <ServerListSearch pager={contactPager} placeholder="Search name or phone…" />}
                 <label className="portal-check" style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                   <input type="checkbox" checked={force} onChange={(event) => setForce(event.target.checked)} />
-                  <span>Send again to customers who already have it</span>
+                  <span>Send again to {noun}s who already have it</span>
                 </label>
               </div>
 
               <div className="portal-list-stack">
-                {!pager.loading && pager.items.length === 0 ? (
-                  <div className="portal-empty-state">{pager.search ? 'No customers match.' : 'No customers with a phone number.'}</div>
+                {!activePager.loading && rows.length === 0 ? (
+                  <div className="portal-empty-state">{activePager.search ? `No ${noun}s match.` : audience === 'customers' ? 'No customers with a phone number.' : 'Nobody is subscribed yet.'}</div>
                 ) : (
-                  pager.items.map((r) => {
+                  rows.map((r) => {
                     const had = Boolean(r.sent[kind]);
                     return (
                       <label key={r.id} className="portal-record" style={{ cursor: 'pointer', opacity: had && !force ? 0.6 : 1 }}>
                         <div className="portal-list-row" style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
                           <input type="checkbox" checked={selected.has(r.id)} onChange={() => toggle(r.id)} />
                           <div>
-                            <strong>{`${r.firstName} ${r.lastName}`.trim() || r.email}</strong>
+                            <strong>{r.title}</strong>
                             {(Object.keys(SHORT) as Kind[]).filter((k) => r.sent[k]).map((k) => (
                               <span key={k} className="portal-chip is-success" style={{ marginLeft: 8 }} title={`Sent ${formatDateTime(r.sent[k])}`}>
                                 {SHORT[k]} sent
                               </span>
                             ))}
-                            <p className="portal-muted">{r.phone} · {r.email}</p>
+                            <p className="portal-muted">{r.sub}</p>
                           </div>
                         </div>
                       </label>
@@ -317,7 +368,7 @@ export default function OutreachPage() {
                   })
                 )}
               </div>
-              <ServerListPager pager={pager} noun="customers" />
+              {audience === 'customers' ? <ServerListPager pager={pager} noun="customers" /> : <ServerListPager pager={contactPager} noun="contacts" />}
             </article>
 
             <article className="portal-card">
@@ -327,11 +378,21 @@ export default function OutreachPage() {
                   type="button"
                   className="portal-primary-btn"
                   onClick={() => void send()}
-                  disabled={!canSend || !status?.configured || !current?.linkReady || selected.size === 0 || sending !== null}
+                  disabled={!canSend || !status?.configured || !current?.linkReady || offerBlocked || selected.size === 0 || sending !== null}
                 >
-                  {sending ? `Sending ${sending.done} of ${sending.total}…` : `Send "${current?.label ?? ''}" to ${selected.size} customer${selected.size === 1 ? '' : 's'}`}
+                  {sending ? `Sending ${sending.done} of ${sending.total}…` : `Send "${current?.label ?? ''}" to ${selected.size} ${noun}${selected.size === 1 ? '' : 's'}`}
                 </button>
               </div>
+              {status?.dailyCap ? (
+                <p className="portal-muted" style={{ marginTop: 8 }}>
+                  {status.sentToday ?? 0} of {status.dailyCap} WhatsApp messages sent today.{' '}
+                  {audience === 'contacts' || offer
+                    ? status.sendWindowOpen
+                      ? 'Marketing messages can go out now (08:00 to 20:00 Nairobi).'
+                      : 'Marketing messages go out between 08:00 and 20:00 Nairobi, so sending is refused right now.'
+                    : ''}
+                </p>
+              ) : null}
               {!canSend ? <p className="portal-muted">You need permission to edit customers to send messages.</p> : null}
               {totals ? (
                 <div style={{ marginTop: 12 }}>
@@ -343,7 +404,7 @@ export default function OutreachPage() {
                   {totals.problems.length ? (
                     <ul className="portal-muted">
                       {totals.problems.slice(0, 30).map((p) => (
-                        <li key={p.customerId}>{(names.get(p.customerId) || p.name)} ({p.phone ?? 'no number'}): {p.outcome.toLowerCase()}{p.detail ? ` — ${p.detail}` : ''}</li>
+                        <li key={p.customerId ?? p.contactId}>{(names.get(p.customerId ?? p.contactId ?? '') || p.name)} ({p.phone ?? 'no number'}): {p.outcome.toLowerCase()}{p.detail ? ` — ${p.detail}` : ''}</li>
                       ))}
                     </ul>
                   ) : null}

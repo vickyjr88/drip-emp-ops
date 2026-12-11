@@ -5,7 +5,7 @@ import { Public } from '../auth/decorators/public.decorator';
 import { Permissions } from '../auth/decorators/permissions.decorator';
 import { buildPermissionKey } from '../auth/permissions/permission.util';
 import { PagedQueryDto } from '../common/dto/paged-query.dto';
-import { OutreachHookDto, OutreachRecipientsQueryDto, OutreachUnsentQueryDto, SendOutreachDto } from './dto/whatsapp-outreach.dto';
+import { OutreachHookDto, OutreachRecipientsQueryDto, OutreachUnsentQueryDto, SendContactOutreachDto, SendOutreachDto } from './dto/whatsapp-outreach.dto';
 import { WhatsAppOutreachService } from './whatsapp-outreach.service';
 
 /**
@@ -34,6 +34,25 @@ export class WhatsAppOutreachController {
   @Permissions(buildPermissionKey('Customer', 'read'))
   unsent(@Query() query: OutreachUnsentQueryDto) {
     return this.service.unsentIds(query.kind, query.search);
+  }
+
+  /** The second audience: subscribed WhatsApp contacts (people who messaged the shop). */
+  @Get('contacts')
+  @Permissions(buildPermissionKey('Customer', 'read'))
+  contactRecipients(@Query() query: OutreachRecipientsQueryDto) {
+    return this.service.contactRecipients(query);
+  }
+
+  @Get('contacts/unsent')
+  @Permissions(buildPermissionKey('Customer', 'read'))
+  contactUnsent(@Query() query: OutreachUnsentQueryDto) {
+    return this.service.contactUnsentIds(query.kind, query.search);
+  }
+
+  @Post('send-contacts')
+  @Permissions(buildPermissionKey('Customer', 'update'))
+  sendToContacts(@Body() dto: SendContactOutreachDto, @Req() request: any) {
+    return this.service.sendToContacts({ ...dto, triggeredBy: request?.user?.email ?? 'unknown' });
   }
 
   @Get('history')

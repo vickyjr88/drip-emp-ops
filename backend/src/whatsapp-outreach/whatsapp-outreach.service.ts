@@ -7,13 +7,17 @@ import { containsAny, paginate, searchOr } from '../common/pagination.util';
 import {
   DEFAULT_APP_URL,
   KIND_LABELS,
+  NAME_ONLY_KINDS,
+  OFFER_VOUCHER,
   OUTREACH_KINDS,
-  greetingName,
   safeUrl,
   templateFor,
+  templateParams,
   hasVariables,
+  needsLink,
   type OutreachKind,
 } from './whatsapp-outreach.kinds';
+import { inSendWindow, startOfNairobiDay } from './whatsapp-subscription';
 
 export type OutreachResult = {
   customerId: string;
@@ -23,7 +27,11 @@ export type OutreachResult = {
   detail?: string;
 };
 
+/** One message to one subscribed WhatsApp contact (someone who messaged the shop), as reported back to the screen. */
+export type ContactOutreachResult = { contactId: string; name: string; phone: string | null; outcome: 'SENT' | 'FAILED' | 'SKIPPED'; detail?: string };
+
 const MAX_UNSENT_IDS = 1000;
+const dailyCap = () => Number(process.env.WHATSAPP_DAILY_SEND_CAP || 200);
 /** A short pause between sends keeps a batch well inside the API's rate limits and its request time bounded. */
 const PAUSE_MS = 150;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -66,7 +74,30 @@ export class WhatsAppOutreachService {
       GOOGLE_REVIEW: null,
       SHOE_RANGE: null,
       LOCATION: null,
+      // The offer text is complete in the template apart from the name.
+      JAMHURI: null,
     };
+  }
+
+  /** The voucher an offer message names, and whether it can be used right now. Null for messages that are not offers. */
+  private async offer(kind: OutreachKind, now = new Date()): Promise<{ code: string; endsAt: Date | null; live: boolean } | null> {
+    const code = OFFER_VOUCHER[kind];
+    if (!code) return null;
+    const voucher = await this.prisma.voucher.findUnique({ where: { code }, select: { isActive: true, startsAt: true, endsAt: true } });
+    const live = Boolean(voucher?.isActive && (!voucher.startsAt || voucher.startsAt <= now) && voucher.endsAt > now);
+    return { code, endsAt: voucher?.endsAt ?? null, live };
+  }
+
+  /**
+   * The rules for a marketing batch: an offer goes out only while its voucher is live, and nothing goes out outside 08:00-20:00
+   * Nairobi. Returns how many more template messages may be sent today under the daily cap (shared with the onboarding sequence).
+   */
+  private async campaignAllowance(kind: OutreachKind, now: Date = new Date()): Promise<number> {
+    const offer = await this.offer(kind, now);
+    if (offer && !offer.live) throw new BadRequestException(`The ${offer.code} offer is not live, so "${KIND_LABELS[kind]}" is not sent.`);
+    if (!inSendWindow(now)) throw new BadRequestException('Marketing messages go out between 08:00 and 20:00 Nairobi time. Try again then.');
+    const sentToday = await this.prisma.whatsappOutreach.count({ where: { status: 'SENT', createdAt: { gte: startOfNairobiDay(now) } } });
+    return Math.max(0, dailyCap() - sentToday);
   }
 
   async status() {
@@ -79,9 +110,16 @@ export class WhatsAppOutreachService {
         template: templateFor(kind),
         link: links[kind],
         // A fixed-text template needs nothing from the site content, so it is always ready.
-        linkReady: hasVariables(kind) ? Boolean(links[kind]) : true,
+        linkReady: needsLink(kind) ? Boolean(links[kind]) : true,
         fixedText: !hasVariables(kind),
+        nameOnly: NAME_ONLY_KINDS.includes(kind),
       })),
+      offers: Object.fromEntries(
+        await Promise.all(OUTREACH_KINDS.filter((k) => OFFER_VOUCHER[k]).map(async (k) => [k, await this.offer(k)] as const)),
+      ),
+      sendWindowOpen: inSendWindow(new Date()),
+      dailyCap: dailyCap(),
+      sentToday: await this.prisma.whatsappOutreach.count({ where: { status: 'SENT', createdAt: { gte: startOfNairobiDay(new Date()) } } }),
     };
   }
 
@@ -137,10 +175,13 @@ export class WhatsAppOutreachService {
     return { ids: rows.map((r) => r.id), capped: rows.length === MAX_UNSENT_IDS };
   }
 
-  async send(params: { kind: OutreachKind; customerIds: string[]; force?: boolean; triggeredBy: string }): Promise<{ sent: number; failed: number; skipped: number; results: OutreachResult[] }> {
+  async send(params: { kind: OutreachKind; customerIds: string[]; force?: boolean; triggeredBy: string; now?: Date }): Promise<{ sent: number; failed: number; skipped: number; results: OutreachResult[] }> {
     if (!this.whatsapp.isConfigured) throw new BadRequestException('WhatsApp is not configured on this server (WHATSAPP_PHONE_NUMBER_ID / WHATSAPP_ACCESS_TOKEN).');
     const link = (await this.links())[params.kind];
-    if (hasVariables(params.kind) && !link) {
+    // An offer is a marketing campaign: the voucher must be live, the window open, and the daily cap is respected.
+    const isOffer = Boolean(OFFER_VOUCHER[params.kind]);
+    let allowance = isOffer ? await this.campaignAllowance(params.kind, params.now) : Number.POSITIVE_INFINITY;
+    if (needsLink(params.kind) && !link) {
       throw new BadRequestException(
         `There is no link for "${KIND_LABELS[params.kind]}" yet. Add it in Site content > Footer > Google reviews and WhatsApp group.`,
       );
@@ -149,7 +190,7 @@ export class WhatsAppOutreachService {
     const ids = [...new Set(params.customerIds)];
     const customers = await this.prisma.customer.findMany({
       where: { id: { in: ids } },
-      select: { id: true, firstName: true, lastName: true, phone: true, isActive: true },
+      select: { id: true, firstName: true, lastName: true, phone: true, isActive: true, priceTier: true },
     });
     const byId = new Map(customers.map((c) => [c.id, c]));
     const already = params.force
@@ -189,8 +230,17 @@ export class WhatsAppOutreachService {
         results.push({ customerId: id, name, phone, outcome: 'SKIPPED', detail: 'Replied STOP' });
         continue;
       }
+      if (isOffer && customer.priceTier && customer.priceTier !== 'RETAIL') {
+        results.push({ customerId: id, name, phone, outcome: 'SKIPPED', detail: 'Trade customer (offers are for retail)' });
+        continue;
+      }
+      if (allowance <= 0) {
+        results.push({ customerId: id, name, phone, outcome: 'SKIPPED', detail: "Today's WhatsApp limit is reached; send the rest tomorrow" });
+        continue;
+      }
 
-      const outcome = await this.whatsapp.sendTemplate(phone, hasVariables(params.kind) ? [greetingName(customer.firstName), link as string] : [], template);
+      const outcome = await this.whatsapp.sendTemplate(phone, templateParams(params.kind, customer.firstName, link), template);
+      if (outcome.delivered) allowance -= 1;
       await this.prisma.whatsappOutreach
         .create({
           data: {
@@ -252,11 +302,11 @@ export class WhatsAppOutreachService {
     if (await this.prisma.whatsappOutreach.findFirst({ where: { phone, kind: params.kind, ...RECEIVED }, select: { id: true } })) {
       return { outcome: 'SKIPPED', detail: 'Already sent' };
     }
-    const link = hasVariables(params.kind) ? (await this.links())[params.kind] : null;
-    if (hasVariables(params.kind) && !link) return { outcome: 'FAILED', detail: `There is no link for "${KIND_LABELS[params.kind]}" yet.` };
+    const link = needsLink(params.kind) ? (await this.links())[params.kind] : null;
+    if (needsLink(params.kind) && !link) return { outcome: 'FAILED', detail: `There is no link for "${KIND_LABELS[params.kind]}" yet.` };
 
     const template = templateFor(params.kind);
-    const sent = await this.whatsapp.sendTemplate(phone, hasVariables(params.kind) ? [greetingName(params.name), link as string] : [], template);
+    const sent = await this.whatsapp.sendTemplate(phone, templateParams(params.kind, params.name, link), template);
     await this.prisma.whatsappOutreach
       .create({
         data: {
@@ -266,6 +316,151 @@ export class WhatsAppOutreachService {
       })
       .catch((error) => this.logger.warn(`Could not record outreach to ${phone}: ${error instanceof Error ? error.message : error}`));
     return sent.delivered ? { outcome: 'SENT' } : { outcome: 'FAILED', detail: sent.error };
+  }
+
+  // -------------------------------------------------------------------------------------------------------------------
+  // The second audience: subscribed WhatsApp contacts (people who messaged the shop), not only customer records.
+  // -------------------------------------------------------------------------------------------------------------------
+
+  private contactWhere(search?: string): Prisma.WhatsappContactWhereInput {
+    // Subscribed only: that excludes everyone who replied STOP and every trade number (recorded with subscribed false).
+    return { subscribed: true, ...searchOr(search, (term) => containsAny(['name', 'phone'], term)) };
+  }
+
+  /** Phone numbers (WhatsApp digits) that already received `kind`, whoever sent it and to whichever record. */
+  private async receivedPhones(kind: OutreachKind, phones?: string[]): Promise<Set<string>> {
+    const rows = await this.prisma.whatsappOutreach.findMany({
+      where: { kind, ...RECEIVED, ...(phones ? { phone: { in: phones } } : {}) },
+      select: { phone: true },
+    });
+    return new Set(rows.map((r) => r.phone));
+  }
+
+  /** Last-9-digit keys of resellers, wholesalers and suppliers: never sent marketing, even if their contact row says subscribed. */
+  private async tradeKeys(): Promise<Set<string>> {
+    const [customers, suppliers] = await Promise.all([
+      this.prisma.customer.findMany({ where: { priceTier: { not: 'RETAIL' }, phone: { not: '' } }, select: { phone: true } }),
+      this.prisma.supplier.findMany({ where: { phone: { not: null } }, select: { phone: true } }),
+    ]);
+    const keys = new Set<string>();
+    for (const row of [...customers, ...suppliers]) {
+      const digits = String(row.phone ?? '').replace(/\D/g, '');
+      if (digits.length >= 9) keys.add(digits.slice(-9));
+    }
+    return keys;
+  }
+
+  /** Subscribed WhatsApp contacts, each with when they last received each message. */
+  async contactRecipients(query: { skip?: number; take?: number; search?: string }) {
+    const where = this.contactWhere(query.search);
+    const page = await paginate(
+      (args) =>
+        this.prisma.whatsappContact.findMany({
+          where,
+          orderBy: [{ subscribedAt: 'desc' }, { id: 'asc' }],
+          select: { id: true, phone: true, name: true, subscribedAt: true, lastMessageAt: true },
+          ...args,
+        }),
+      () => this.prisma.whatsappContact.count({ where }),
+      query.skip,
+      query.take,
+    );
+    const sent = await this.prisma.whatsappOutreach.groupBy({
+      by: ['phone', 'kind'],
+      where: { phone: { in: page.items.map((c) => c.phone) }, ...RECEIVED },
+      _max: { createdAt: true },
+    });
+    const lastSent = new Map<string, Partial<Record<OutreachKind, Date>>>();
+    for (const row of sent) {
+      if (!row._max.createdAt) continue;
+      const entry = lastSent.get(row.phone) ?? {};
+      entry[row.kind as OutreachKind] = row._max.createdAt;
+      lastSent.set(row.phone, entry);
+    }
+    return { ...page, items: page.items.map((c) => ({ ...c, sent: lastSent.get(c.phone) ?? {} })) };
+  }
+
+  /** Every subscribed contact who has not received `kind`, for "select everyone who has not received it". */
+  async contactUnsentIds(kind: OutreachKind, search?: string) {
+    const [rows, received] = await Promise.all([
+      this.prisma.whatsappContact.findMany({ where: this.contactWhere(search), orderBy: [{ subscribedAt: 'desc' }, { id: 'asc' }], select: { id: true, phone: true } }),
+      this.receivedPhones(kind),
+    ]);
+    const ids = rows.filter((r) => !received.has(r.phone)).map((r) => r.id);
+    return { ids: ids.slice(0, MAX_UNSENT_IDS), capped: ids.length > MAX_UNSENT_IDS };
+  }
+
+  /**
+   * Sends one message to chosen WhatsApp contacts. The same rules as the onboarding sequence: only subscribed people (no STOP,
+   * no trade numbers), 08:00-20:00 Nairobi, the shared daily cap, and nobody gets a message twice unless forced. An offer
+   * message also needs its voucher to be live.
+   */
+  async sendToContacts(params: { kind: OutreachKind; contactIds: string[]; force?: boolean; triggeredBy: string; now?: Date }) {
+    if (!this.whatsapp.isConfigured) throw new BadRequestException('WhatsApp is not configured on this server (WHATSAPP_PHONE_NUMBER_ID / WHATSAPP_ACCESS_TOKEN).');
+    const link = (await this.links())[params.kind];
+    if (needsLink(params.kind) && !link) {
+      throw new BadRequestException(`There is no link for "${KIND_LABELS[params.kind]}" yet. Add it in Site content > Footer > Google reviews and WhatsApp group.`);
+    }
+    let allowance = await this.campaignAllowance(params.kind, params.now);
+    const template = templateFor(params.kind);
+    const ids = [...new Set(params.contactIds)];
+    const contacts = await this.prisma.whatsappContact.findMany({
+      where: { id: { in: ids } },
+      select: { id: true, phone: true, name: true, subscribed: true, unsubscribedReason: true },
+    });
+    const byId = new Map(contacts.map((c) => [c.id, c]));
+    const already = params.force ? new Set<string>() : await this.receivedPhones(params.kind, contacts.map((c) => c.phone));
+    const trade = await this.tradeKeys();
+
+    const results: ContactOutreachResult[] = [];
+    for (const id of ids) {
+      const contact = byId.get(id);
+      if (!contact) {
+        results.push({ contactId: id, name: 'Unknown contact', phone: null, outcome: 'SKIPPED', detail: 'Contact not found' });
+        continue;
+      }
+      const name = contact.name?.trim() || contact.phone;
+      const phone = this.whatsapp.normalisePhone(contact.phone);
+      if (!contact.subscribed) {
+        results.push({ contactId: id, name, phone: contact.phone, outcome: 'SKIPPED', detail: contact.unsubscribedReason === 'TRADE' ? 'Trade contact' : 'Replied STOP' });
+        continue;
+      }
+      if (!phone) {
+        results.push({ contactId: id, name, phone: contact.phone, outcome: 'SKIPPED', detail: 'No usable phone number' });
+        continue;
+      }
+      if (trade.has(phone.slice(-9))) {
+        results.push({ contactId: id, name, phone, outcome: 'SKIPPED', detail: 'Trade number (reseller, wholesaler or supplier)' });
+        continue;
+      }
+      if (already.has(phone) || already.has(contact.phone)) {
+        results.push({ contactId: id, name, phone, outcome: 'SKIPPED', detail: 'Already sent' });
+        continue;
+      }
+      if (await this.repliedStop(phone)) {
+        results.push({ contactId: id, name, phone, outcome: 'SKIPPED', detail: 'Replied STOP' });
+        continue;
+      }
+      if (allowance <= 0) {
+        results.push({ contactId: id, name, phone, outcome: 'SKIPPED', detail: "Today's WhatsApp limit is reached; send the rest tomorrow" });
+        continue;
+      }
+
+      const outcome = await this.whatsapp.sendTemplate(phone, templateParams(params.kind, contact.name, link), template);
+      if (outcome.delivered) allowance -= 1;
+      await this.prisma.whatsappOutreach
+        .create({
+          data: {
+            phone, kind: params.kind, template, contactId: id,
+            status: outcome.delivered ? 'SENT' : 'FAILED', messageId: outcome.messageId, error: outcome.error?.slice(0, 500), triggeredBy: params.triggeredBy,
+          },
+        })
+        .catch((error) => this.logger.warn(`Could not record outreach to ${phone}: ${error instanceof Error ? error.message : error}`));
+      results.push({ contactId: id, name, phone, outcome: outcome.delivered ? 'SENT' : 'FAILED', detail: outcome.error });
+      await sleep(PAUSE_MS);
+    }
+    const count = (outcome: ContactOutreachResult['outcome']) => results.filter((r) => r.outcome === outcome).length;
+    return { sent: count('SENT'), failed: count('FAILED'), skipped: count('SKIPPED'), results };
   }
 
   history(query: { skip?: number; take?: number }) {

@@ -34,6 +34,33 @@ name, and need nothing from Site content. They are sent with no parameters.
 Like the others, each is recorded per customer and is not sent twice to the same person unless forced. These messages do not
 join the Mautic onboarding sequence below, which sends the first three only.
 
+### Offer templates
+
+An offer message takes **one variable**, `{{1}}` the first name, and names a voucher code. It can be sent only while that voucher
+is live (active, started, not ended); after the end date the screen shows it as not live and the server refuses it.
+
+| Template name | Screen label | Voucher | Setting to rename it |
+|---|---|---|---|
+| `drip_jamhuri_offer` | Jamhuri Day offer: KES 500 off with JAMHURI500 | `JAMHURI500` | `WHATSAPP_TEMPLATE_JAMHURI` |
+
+`drip_jamhuri_offer` (Marketing, English), submitted to Meta on 11 Dec 2026:
+
+> Hi {{1}}, happy Jamhuri Day from Drip Emporium! 🇰🇪 Get KES 500 off your order with code JAMHURI500 until midnight on Monday 14 December. Shop at https://dripemporium.store or show the code in our shop. Reply STOP to opt out.
+
+Offers follow the marketing rules wherever they are sent from: 08:00 to 20:00 Nairobi only, the shared daily cap
+(`WHATSAPP_DAILY_SEND_CAP`, default 200, counted across every template message sent that day), and only retail customers.
+
+## Who gets it: customers or people who messaged us
+
+Step 2 of the screen has two lists:
+
+- **Customers**: customer records with a phone number (as before).
+- **People who messaged us**: the subscribed `WhatsappContact` rows, so people who wrote to the shop but never signed up can
+  be reached too. Only subscribed contacts are listed, which leaves out anyone who replied STOP and every trade contact. A send
+  re-checks each person: still subscribed, not a reseller, wholesaler or supplier (matched on the last 9 digits), not STOP,
+  and not already sent this message (by phone number, whoever sent it). Any message to this list follows the 08:00 to 20:00
+  window and the daily cap; once the cap is reached the rest are reported as skipped, to send the next day.
+
 ## Where the links come from
 
 | Message | Link |

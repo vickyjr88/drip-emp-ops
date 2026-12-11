@@ -21,6 +21,24 @@ export class SendOutreachDto {
   force?: boolean;
 }
 
+export class SendContactOutreachDto {
+  @ApiProperty({ enum: OUTREACH_KINDS })
+  @IsIn(OUTREACH_KINDS)
+  kind!: OutreachKind;
+
+  @ApiProperty({ type: [String], description: 'Subscribed WhatsApp contacts to message, at most 50 per call.' })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayMaxSize(50)
+  @IsString({ each: true })
+  contactIds!: string[];
+
+  @ApiPropertyOptional({ description: 'Send even to a contact who already received this message.' })
+  @IsOptional()
+  @IsBoolean()
+  force?: boolean;
+}
+
 export class OutreachRecipientsQueryDto extends PagedQueryDto {
   @ApiPropertyOptional({ enum: OUTREACH_KINDS })
   @IsOptional()
