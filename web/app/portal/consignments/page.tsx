@@ -11,6 +11,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { EliteLayout } from '../../components/elite-layout';
 import { PortalShell } from '../components/portal-shell';
+import { SalesTabs } from '../components/sales-tabs';
 import { ServerListPager, ServerListSearch, ServerPage, useServerPager } from '../components/server-pager';
 import { ListExport } from '../components/list-export';
 import { FilterFold, RowActions } from '../components/mobile-bits';
@@ -159,6 +160,8 @@ export default function ConsignmentsPage() {
             onRefresh={() => { pager.reload(); void refreshStats(); }}
           >
             {errorMessage ? <article className="portal-card portal-error">{errorMessage}</article> : null}
+
+            <SalesTabs active="consignments" canSeeOrders={hasPermission(profile, 'order.read')} />
 
             <div className="portal-stat-grid">
               <article className="portal-stat-card">

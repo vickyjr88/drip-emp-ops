@@ -13,6 +13,7 @@ import { useRouter } from 'next/navigation';
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 import { EliteLayout } from '../../components/elite-layout';
 import { PortalShell } from '../components/portal-shell';
+import { SalesTabs } from '../components/sales-tabs';
 import { ServerListPager, ServerListSearch, ServerPage, useServerPager } from '../components/server-pager';
 import { ListExport } from '../components/list-export';
 import { FilterFold, RowActions } from '../components/mobile-bits';
@@ -77,6 +78,7 @@ export default function OrdersPage() {
   // Links from elsewhere (the dashboard's to-do list) arrive with a filter already chosen.
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
+    if (q.get('tab') === 'leads') setActiveTab('leads');
     if (q.get('status')) setStatusFilter(q.get('status') as string);
     if (q.get('awaitingSupplier')) setAwaitingSupplierOnly(true);
     if (q.get('channel')) setChannelFilter(q.get('channel') as string);
@@ -322,14 +324,7 @@ export default function OrdersPage() {
           >
             {errorMessage ? <article className="portal-card portal-error">{errorMessage}</article> : null}
 
-            <div className="portal-tabs" style={{ marginBottom: 16 }}>
-              <button type="button" className={activeTab === 'orders' ? 'is-active' : ''} onClick={() => setActiveTab('orders')}>
-                Orders
-              </button>
-              <button type="button" className={activeTab === 'leads' ? 'is-active' : ''} onClick={() => setActiveTab('leads')}>
-                Cart Leads
-              </button>
-            </div>
+            <SalesTabs active={activeTab} onSelect={setActiveTab} canSeeConsignments={hasPermission(profile, 'consignment.read')} />
 
             {payment.orderId && canPay ? (
               <article className="portal-card">
