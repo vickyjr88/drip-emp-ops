@@ -50,6 +50,7 @@ model Store {
   orders             Order[]
   accountAssignments StoreAccountAssignment[]
   consignments       Consignment[]
+  expenses           Expense[]
 }
 
 /// Everyone who buys from us, from a walk-in to a competing shop.
@@ -335,6 +336,7 @@ model BankAccount {
   taxRemittances     TaxRemittance[]
   receipts           Receipt[]
   refunds            Refund[]
+  expenses           Expense[]
   /// Which store this belongs to. Optional: head-office costs belong to no single store.
   store              Store?                   @relation(fields: [storeId], references: [id])
   storeId            String?
@@ -370,6 +372,7 @@ enum JournalSource {
   ASSET_TRANSFER
   ACCOUNT_TRANSFER
   TAX_REMITTANCE
+  EXPENSE
 }
 
 enum JournalStatus {
@@ -727,6 +730,7 @@ model PettyCashBox {
   createdAt       DateTime                  @default(now())
   vouchers        PettyCashVoucher[]
   reconciliations PettyCashReconciliation[]
+  expenses        Expense[]
   /// Which store this belongs to. Optional: head-office costs belong to no single store.
   store           Store?                    @relation(fields: [storeId], references: [id])
   storeId         String?
@@ -2848,4 +2852,53 @@ model AdminAlert {
 
   @@unique([kind, dedupeKey])
   @@index([createdAt])
+}
+
+// --- Expenses ----------------------------------------------------------------
+
+enum ExpenseCategory {
+  /// Weekly wages for shop attendants.
+  WAGES
+  /// Riders: order deliveries and moving stock.
+  RIDER
+  INTERNET
+  AIRTIME
+  /// The weekly welfare group contribution.
+  WELFARE_WEEKLY
+  /// Welfare contributions that come up now and then.
+  WELFARE_IRREGULAR
+  OTHER
+}
+
+/// A day-to-day cost keyed in by staff. Each one is posted to the ledger as it is saved. Changing the money side of it voids that entry
+/// and posts another; deleting it voids the entry and keeps this row, marked with voidedAt. See docs/EXPENSES.md.
+model Expense {
+  id                 String          @id @default(uuid())
+  /// The day the money was spent (no time of day).
+  spentOn            DateTime        @db.Date
+  category           ExpenseCategory
+  amountKes          Decimal
+  note               String?
+  /// What it was paid from: a bank or M-Pesa account, or a petty cash box. Exactly one is set.
+  bankAccount        BankAccount?    @relation(fields: [bankAccountId], references: [id])
+  bankAccountId      String?
+  pettyCashBox       PettyCashBox?   @relation(fields: [pettyCashBoxId], references: [id])
+  pettyCashBoxId     String?
+  /// Which shop it was for. Optional: some costs belong to no single shop.
+  store              Store?          @relation(fields: [storeId], references: [id])
+  storeId            String?
+  /// The ledger entry standing for this expense now; after a delete, the one that was voided.
+  journalEntryId     String?
+  /// The petty cash voucher, when it was paid from a box.
+  pettyCashVoucherId String?
+  /// Email of whoever keyed it in, taken from their login.
+  createdBy          String          @default("system")
+  createdAt          DateTime        @default(now())
+  updatedAt          DateTime        @updatedAt
+  /// Set when it is deleted. Deleted expenses are left out of every list and total.
+  voidedAt           DateTime?
+  voidedBy           String?
+
+  @@index([spentOn])
+  @@index([category])
 }

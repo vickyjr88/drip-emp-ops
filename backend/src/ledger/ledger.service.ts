@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { JournalSource, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateJournalEntryDto, JournalLineInputDto } from './dto/create-journal-entry.dto';
@@ -153,10 +153,17 @@ export class LedgerService {
   ) {
     const entry = await this.prisma.journalEntry.findUnique({
       where: { id },
-      include: { lines: true },
+      include: { lines: true, reversedBy: true },
     });
     if (!entry) {
       throw new NotFoundException(`Journal entry ${id} not found`);
+    }
+    // Moving one half of a pair would leave the two cancelling out on different accounts.
+    if (entry.reversedBy) {
+      throw new BadRequestException(`${entry.entryNumber} is a reversal. Its accounts have to match the entry it reverses.`);
+    }
+    if (entry.source === JournalSource.EXPENSE) {
+      throw new BadRequestException(`${entry.entryNumber} came from the Expenses page. Change its category or shop there.`);
     }
     if (entry.status !== 'POSTED') {
       throw new BadRequestException(`Only posted entries can be recategorised (this one is ${entry.status}).`);
@@ -281,46 +288,63 @@ export class LedgerService {
     return { deleted: true, batchRef, entriesDeleted: result.count };
   }
 
+  /**
+   * Takes an entry back by posting its mirror, dated today.
+   *
+   * Reports count both entries, whatever their status: the original on its own date and the mirror on the day it was reversed. So a month
+   * already reported on does not change, and the two come to nothing between them. REVERSED only says the entry has been dealt with.
+   */
   async reverseJournal(id: string, postedBy?: string) {
-    const original = await this.prisma.journalEntry.findUnique({
-      where: { id },
-      include: { lines: true },
-    });
+    const original = await this.prisma.journalEntry.findUnique({ where: { id } });
     if (!original) {
       throw new NotFoundException(`Journal entry ${id} not found`);
     }
     if (original.status === 'REVERSED') {
       throw new BadRequestException('This journal entry has already been reversed.');
     }
+    if (original.source === JournalSource.EXPENSE) {
+      throw new BadRequestException(`${original.entryNumber} came from the Expenses page. Change or delete it there.`);
+    }
+    return this.prisma.$transaction((tx) => this.postMirror(id, { word: 'Reversal', entryDate: new Date(), postedBy }, tx));
+  }
 
-    return this.prisma.$transaction(async (tx) => {
-      const reversal = await this.postJournal(
-        {
-          entryDate: new Date(),
-          memo: `Reversal of ${original.entryNumber}${original.memo ? ` — ${original.memo}` : ''}`,
-          source: original.source,
-          sourceId: original.sourceId || undefined,
-          postedBy,
-          lines: original.lines.map((line) => ({
-            accountId: line.accountId,
-            debit: Number(line.credit),
-            credit: Number(line.debit),
-            currencyCode: line.currencyCode,
-            fxRate: Number(line.fxRate),
-            storeId: line.storeId,
-            memo: line.memo || undefined,
-          })),
-        },
-        tx,
-      );
+  /**
+   * Cancels an entry on its own date, so every report for any period reads as though it had never been posted, while both sides stay in
+   * the ledger. For corrections to something keyed in wrongly; reverseJournal is for undoing something that did happen.
+   */
+  async voidJournal(id: string, postedBy: string, tx: Prisma.TransactionClient) {
+    const mirror = await this.postMirror(id, { word: 'Void', postedBy }, tx);
+    // Neither half is for anyone to act on again.
+    return tx.journalEntry.update({ where: { id: mirror.id }, data: { status: 'REVERSED' } });
+  }
 
-      await tx.journalEntry.update({
-        where: { id: original.id },
-        data: { status: 'REVERSED', reversalOfId: reversal.id },
-      });
-
-      return reversal;
-    });
+  /** Posts the opposite of an entry, on its own date unless told otherwise, and marks the original REVERSED. */
+  private async postMirror(id: string, options: { word: string; entryDate?: Date; postedBy?: string }, tx: Prisma.TransactionClient) {
+    // Claimed first: of two people doing this at once, the second finds it already taken and stops.
+    const claimed = await tx.journalEntry.updateMany({ where: { id, status: 'POSTED' }, data: { status: 'REVERSED' } });
+    if (!claimed.count) throw new ConflictException('Someone else has just changed this. Refresh and try again.');
+    const original = await tx.journalEntry.findUniqueOrThrow({ where: { id }, include: { lines: true } });
+    const mirror = await this.postJournal(
+      {
+        entryDate: options.entryDate ?? original.entryDate,
+        memo: `${options.word} of ${original.entryNumber}${original.memo ? ` — ${original.memo}` : ''}`,
+        source: original.source,
+        sourceId: original.sourceId || undefined,
+        postedBy: options.postedBy,
+        lines: original.lines.map((line) => ({
+          accountId: line.accountId,
+          debit: Number(line.credit),
+          credit: Number(line.debit),
+          currencyCode: line.currencyCode,
+          fxRate: Number(line.fxRate),
+          storeId: line.storeId,
+          memo: line.memo || undefined,
+        })),
+      },
+      tx,
+    );
+    await tx.journalEntry.update({ where: { id }, data: { reversalOfId: mirror.id } });
+    return mirror;
   }
 
   /**
@@ -434,12 +458,12 @@ export class LedgerService {
         accountId: params.accountId,
         ...(params.storeId ? { storeId: params.storeId } : {}),
         entry: {
-          status: 'POSTED',
           ...(params.from || params.to
             ? {
                 entryDate: {
                   ...(params.from ? { gte: new Date(params.from) } : {}),
-                  ...(params.to ? { lte: new Date(params.to) } : {}),
+                  // A bare end date means the whole of that day.
+                  ...(params.to ? { lte: new Date(`${params.to.slice(0, 10)}T23:59:59.999Z`) } : {}),
                 },
               }
             : {}),
@@ -479,8 +503,7 @@ export class LedgerService {
       where: {
         ...(storeId ? { storeId } : {}),
         entry: {
-          status: 'POSTED',
-          ...(asOf ? { entryDate: { lte: new Date(asOf) } } : {}),
+          ...(asOf ? { entryDate: { lte: new Date(`${asOf.slice(0, 10)}T23:59:59.999Z`) } } : {}),
         },
       },
     });

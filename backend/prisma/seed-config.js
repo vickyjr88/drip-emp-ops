@@ -154,6 +154,25 @@ const DEFAULT_CHART_OF_ACCOUNTS = [
   { code: '9999', name: 'Suspense', type: 'ASSET', subtype: 'SUSPENSE' },
 ];
 
+// What the Expenses page posts to, beyond the accounts above (src/expense/expense.accounts.ts). Only ever created, never updated: a shop
+// may already use one of these codes for something of its own, and a restart must not rename it.
+const EXPENSE_PAGE_ACCOUNTS = [
+  { code: '5450', name: 'Internet' },
+  { code: '5460', name: 'Airtime & Bundles' },
+  { code: '5470', name: 'Welfare Contributions' },
+];
+
+async function seedExpensePageAccounts() {
+  const parent = await prisma.chartOfAccount.findUnique({ where: { code: '5400' } });
+  for (const account of EXPENSE_PAGE_ACCOUNTS) {
+    await prisma.chartOfAccount.upsert({
+      where: { code: account.code },
+      update: {},
+      create: { ...account, type: 'EXPENSE', subtype: 'OPERATING', isSystem: true, parentId: parent?.id },
+    });
+  }
+}
+
 async function seedChartOfAccounts() {
   // Two passes: every account must exist before parents can be linked.
   for (const account of DEFAULT_CHART_OF_ACCOUNTS) {
@@ -442,6 +461,7 @@ async function seedReminderRules() {
 async function seedConfig(options = {}) {
   await seedCurrencies();
   await seedChartOfAccounts();
+  await seedExpensePageAccounts();
   await seedTaxRates();
   await seedLeaveTypes();
   await seedDeductionRules();

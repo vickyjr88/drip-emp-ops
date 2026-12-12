@@ -30,6 +30,7 @@ export type PortalNavKey =
   | 'outreach'
   | 'inquiries'
   | 'reviews'
+  | 'expenses'
   | 'accounting'
   | 'salesReport'
   | 'analytics'
@@ -71,6 +72,7 @@ const PAGE_TITLES: Record<PortalNavKey, string> = {
   outreach: 'WhatsApp Outreach',
   inquiries: 'Inquiries',
   reviews: 'Reviews',
+  expenses: 'Expenses',
   accounting: 'Accounting',
   salesReport: 'Sales Report',
   analytics: 'Analytics',

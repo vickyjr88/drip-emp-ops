@@ -86,7 +86,8 @@ export function describeRoute(path: string): { resource: string; resourceId?: st
 
   const singular = (word: string) => {
     if (/ies$/.test(word)) return word.replace(/ies$/, 'y');
-    if (/ses$/.test(word)) return word.replace(/es$/, '');
+    // "addresses" loses its -es; "expenses" only its -s.
+    if (/[^n]ses$/.test(word)) return word.replace(/es$/, '');
     if (/s$/.test(word) && !/ss$/.test(word)) return word.replace(/s$/, '');
     return word;
   };

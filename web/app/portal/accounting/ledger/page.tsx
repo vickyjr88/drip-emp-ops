@@ -108,6 +108,7 @@ const JOURNAL_SOURCES = [
   'ASSET_TRANSFER',
   'ACCOUNT_TRANSFER',
   'TAX_REMITTANCE',
+  'EXPENSE',
 ] as const;
 
 function journalQuery(filters: JournalFilters, skip: number) {
@@ -1055,7 +1056,9 @@ export default function GeneralLedgerPage() {
                             );
                           })}
                         </div>
-                        {canUpdateJournal && entry.status === 'POSTED' ? (
+                        {entry.source === 'EXPENSE' && entry.status === 'POSTED' ? (
+                          <p className="portal-muted">Change or delete this on the Expenses page.</p>
+                        ) : canUpdateJournal && entry.status === 'POSTED' ? (
                           <div className="portal-action-row">
                             <button
                               type="button"

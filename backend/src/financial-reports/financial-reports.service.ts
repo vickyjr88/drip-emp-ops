@@ -26,6 +26,10 @@ function endOfDay(to: string) {
 export class FinancialReportsService {
   constructor(private readonly prisma: PrismaService) {}
 
+  /**
+   * Reversed entries are included on purpose. Each stands beside a mirrored entry that cancels it, so leaving the original out would take
+   * its amount off twice. See LedgerService.reverseJournal.
+   */
   private async postedLines(params: {
     from?: string;
     to?: string;
@@ -40,7 +44,6 @@ export class FinancialReportsService {
         // scoped cut by construction, which is the intended reading.
         ...(params.storeId ? { storeId: params.storeId } : {}),
         entry: {
-          status: 'POSTED',
           ...(params.from || params.to
             ? {
                 entryDate: {
@@ -162,18 +165,18 @@ export class FinancialReportsService {
     const depreciationLines = await this.postedLines({ from, to, storeId });
     const depreciation = depreciationLines
       .filter((line) => line.account.code === DEFAULT_ACCOUNT_CODES.DEPRECIATION_EXPENSE)
-      .reduce((sum, line) => sum + Number(line.baseDebit), 0);
+      .reduce((sum, line) => sum + Number(line.baseDebit) - Number(line.baseCredit), 0);
 
     const cashLines = await this.prisma.journalLine.findMany({
       where: {
         ...(storeId ? { storeId } : {}),
         entry: {
-          status: 'POSTED',
           ...(from || to
             ? { entryDate: { ...(from ? { gte: new Date(from) } : {}), ...(to ? { lte: endOfDay(to) } : {}) } }
             : {}),
         },
-        account: { code: { in: ['1000', '1010'] } },
+        // Every account money is kept in: the default cash account, petty cash, and any other bank or M-Pesa account that has been set up.
+        account: { OR: [{ code: { in: [DEFAULT_ACCOUNT_CODES.CASH_AND_BANK, DEFAULT_ACCOUNT_CODES.PETTY_CASH] } }, { bankAccounts: { some: {} } }] },
       },
     });
     const netCashMovement = cashLines.reduce((sum, line) => sum + Number(line.baseDebit) - Number(line.baseCredit), 0);
@@ -250,7 +253,6 @@ export class FinancialReportsService {
       where: {
         accountId: { in: accountIds },
         entry: {
-          status: 'POSTED',
           ...(from || to
             ? { entryDate: { ...(from ? { gte: new Date(from) } : {}), ...(to ? { lte: endOfDay(to) } : {}) } }
             : {}),

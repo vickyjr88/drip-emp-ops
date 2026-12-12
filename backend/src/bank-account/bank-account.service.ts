@@ -50,8 +50,9 @@ export class BankAccountService {
 
   async balance(id: string) {
     const account = await this.findOne(id);
+    // Reversed entries count too: the entry that cancels each one is also here.
     const lines = await this.prisma.journalLine.findMany({
-      where: { accountId: account.glAccountId, entry: { status: 'POSTED' } },
+      where: { accountId: account.glAccountId },
     });
     const balance = lines.reduce((sum, line) => sum + Number(line.baseDebit) - Number(line.baseCredit), 0);
     return { bankAccountId: id, glAccountId: account.glAccountId, balance };

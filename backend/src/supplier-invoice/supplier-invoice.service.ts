@@ -178,7 +178,8 @@ export class SupplierInvoiceService {
       // Only posted invoices have ledger lines to keep in step; a pending one
       // will pick the new values up when it is approved.
       const entries = await tx.journalEntry.findMany({
-        where: { sourceId: id, source: JournalSource.AP, status: 'POSTED' },
+        // Not a reversal: its accounts have to go on matching the entry it cancels.
+        where: { sourceId: id, source: JournalSource.AP, status: 'POSTED', reversedBy: { is: null } },
         include: { lines: { include: { account: true } } },
       });
 

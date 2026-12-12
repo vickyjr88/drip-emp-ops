@@ -16,7 +16,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Banknote, BarChart3, Bell, BellRing, Boxes, CalendarDays, ClipboardList, FileText, Handshake, Image as ImageIcon, Images, Landmark, LayoutDashboard,
+  Banknote, BarChart3, Bell, BellRing, Boxes, CalendarDays, ClipboardList, FileText, HandCoins, Handshake, Image as ImageIcon, Images, Landmark, LayoutDashboard,
   LayoutGrid, Lightbulb, type LucideIcon, Megaphone, MessageCircle, MessageCircleQuestion, Package, PenLine, Plus, Receipt, ScrollText, Search,
   Settings,
   Share2, ShieldCheck, Shirt, ShoppingCart, Sparkles, Star, Store, Tag, TrendingUp, Upload, UserCog, UserPlus, UsersRound, Wallet, Watch,
@@ -80,6 +80,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: 'analytics', href: '/portal/analytics', label: 'Analytics', icon: BarChart3 },
       { key: 'insights', href: '/portal/insights', label: 'Insights', icon: Lightbulb, needs: 'customer.read' },
       { key: 'dailyReport', href: '/portal/daily-report', label: 'Daily Report', icon: ClipboardList, needs: 'daily-report-setting.read' },
+      { key: 'expenses', href: '/portal/expenses', label: 'Expenses', icon: HandCoins, needs: 'expense.read' },
       { key: 'accounting', href: '/portal/accounting', label: 'Accounting', icon: Landmark, needs: 'journal-entry.read' },
     ],
   },
