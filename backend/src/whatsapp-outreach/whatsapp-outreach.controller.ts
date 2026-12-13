@@ -5,7 +5,7 @@ import { Public } from '../auth/decorators/public.decorator';
 import { Permissions } from '../auth/decorators/permissions.decorator';
 import { buildPermissionKey } from '../auth/permissions/permission.util';
 import { PagedQueryDto } from '../common/dto/paged-query.dto';
-import { OutreachHookDto, OutreachRecipientsQueryDto, OutreachUnsentQueryDto, SendContactOutreachDto, SendOutreachDto } from './dto/whatsapp-outreach.dto';
+import { OutreachAnalyticsQueryDto, OutreachHookDto, OutreachRecipientsQueryDto, OutreachUnsentQueryDto, SendContactOutreachDto, SendOutreachDto } from './dto/whatsapp-outreach.dto';
 import { WhatsAppOutreachService } from './whatsapp-outreach.service';
 
 /**
@@ -53,6 +53,13 @@ export class WhatsAppOutreachController {
   @Permissions(buildPermissionKey('Customer', 'update'))
   sendToContacts(@Body() dto: SendContactOutreachDto, @Req() request: any) {
     return this.service.sendToContacts({ ...dto, triggeredBy: request?.user?.email ?? 'unknown' });
+  }
+
+  /** Delivery, reads, replies, opt-outs and the orders that followed, for the dashboard at the top of the outreach screen. */
+  @Get('analytics')
+  @Permissions(buildPermissionKey('Customer', 'read'))
+  analytics(@Query() query: OutreachAnalyticsQueryDto) {
+    return this.service.analytics(query);
   }
 
   @Get('history')

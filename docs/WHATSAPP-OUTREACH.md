@@ -191,3 +191,33 @@ a **Google Play** button at the top of the mobile menu, a full-width band direct
 footer strip (heading, one line of text and a button, like the Google and WhatsApp items beside it; its wording is editable under
 Site content > Footer > App, Google reviews and WhatsApp group). Each link carries a Play install referrer (`utm_campaign=header|menu|home|footer`), so Play Console shows which spot
 brought each install. To change the address, edit `APP_STORE_URL`; it is not in the CMS.
+
+## The screen: Results, Send a message, Activity
+
+Portal > WhatsApp Outreach has three tabs under a status strip (WhatsApp connected, marketing hours open or closed, messages sent
+today against the daily cap, and a countdown for any live offer). `?tab=results|send|activity` opens a tab directly.
+
+- **Results** (the default) answers "did it work?" for one message or every WhatsApp message the shop sends, over today, 7 days,
+  30 days or all time. A live offer is shown first. Figures come from `GET /whatsapp-outreach/analytics?kind=&days=`
+  (Customer read permission); the arithmetic is in `whatsapp-outreach.analytics.ts`, tested in `test/whatsapp-outreach-analytics.test.ts`.
+- **Send a message**: choose a message card (with a preview of what the customer sees), choose customers or people who messaged
+  us, select, and send from the bar at the bottom, which says how many more can go today. After a send the outcome is grouped by
+  reason (already had it, STOP, trade, daily limit, Meta's error).
+- **Activity**: every message sent with its latest delivery report, the people who messaged us, and Facebook comment replies.
+
+### What each result means
+
+| Figure | Read from |
+|---|---|
+| Sent / people reached | `WhatsappOutreach` rows Meta accepted; people are distinct numbers, matched on the last 9 digits |
+| Delivered, read | Meta's delivery reports on each row (`delivery`). People with read receipts off show as delivered, so the read rate is a floor |
+| Usually read within | the median time from send to the `read` report in `WhatsappMessageStatus` |
+| Failed | refused by the API, or accepted and later reported failed; grouped by Meta's reason, with what the common codes mean |
+| Wrote back | the number wrote to the shop after its first message in the period (`WhatsappContact.lastMessageAt`) |
+| Replied STOP | the number's STOP is dated after its first message |
+| Ordered | orders (not cancelled or refunded) by a messaged number, placed within 7 days after its first message |
+| Offer code use | every order in the period with the offer's voucher code, split into "sent the offer" (the buyer's number had been sent it before ordering) and "found it another way" (site banner, the till, a forwarded message) |
+| Who has it | for messages on this screen: customers and subscribed contacts who have received it, and how many are left, with a button that opens Send with those people selected |
+
+Attribution is by phone number, so an order placed under a different number from the one messaged is not counted, and a till
+order with no phone number can only appear under "found it another way".

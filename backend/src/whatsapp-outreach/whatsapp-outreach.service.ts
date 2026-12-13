@@ -18,6 +18,9 @@ import {
   type OutreachKind,
 } from './whatsapp-outreach.kinds';
 import { inSendWindow, startOfNairobiDay } from './whatsapp-subscription';
+import {
+  ATTRIBUTION_DAYS, type AnalyticsMessage, type AnalyticsOrder, byDay, bySender, failureReasons, funnel, medianMinutesToRead, recentAttributed, voucherUse,
+} from './whatsapp-outreach.analytics';
 
 export type OutreachResult = {
   customerId: string;
@@ -461,6 +464,95 @@ export class WhatsAppOutreachService {
     }
     const count = (outcome: ContactOutreachResult['outcome']) => results.filter((r) => r.outcome === outcome).length;
     return { sent: count('SENT'), failed: count('FAILED'), skipped: count('SKIPPED'), results };
+  }
+
+  /**
+   * The dashboard figures for one message (or every WhatsApp message the shop sends, when `kind` is left out) over a period:
+   * today, the last 7 or 30 days, or all time. See whatsapp-outreach.analytics.ts for what each figure means.
+   */
+  async analytics(query: { kind?: string; days?: string }, now = new Date()) {
+    const kind = query.kind && query.kind !== 'ALL' ? query.kind : null;
+    const days = query.days === 'all' ? null : Math.max(1, Math.min(365, Number(query.days) || 7));
+    const from = days ? new Date(startOfNairobiDay(now).getTime() - (days - 1) * 86_400_000) : null;
+
+    const rows: AnalyticsMessage[] = await this.prisma.whatsappOutreach.findMany({
+      where: { ...(kind ? { kind } : {}), ...(from ? { createdAt: { gte: from } } : {}) },
+      select: { id: true, phone: true, kind: true, status: true, delivery: true, error: true, deliveryError: true, triggeredBy: true, messageId: true, createdAt: true },
+      orderBy: { createdAt: 'asc' },
+      take: 50_000,
+    });
+    const start = from ?? rows[0]?.createdAt ?? startOfNairobiDay(now);
+    // Orders up to the attribution window after the period start are what a message in the period could have led to.
+    const [contacts, orderRows, readRows] = await Promise.all([
+      this.prisma.whatsappContact.findMany({
+        where: { lastMessageAt: { gte: start } },
+        select: { phone: true, lastMessageAt: true, unsubscribedReason: true, unsubscribedAt: true },
+      }),
+      this.prisma.order.findMany({
+        where: { placedAt: { gte: start }, status: { notIn: ['CANCELLED', 'REFUNDED'] } },
+        select: {
+          id: true, orderNumber: true, total: true, voucherCode: true, voucherDiscount: true, customerPhone: true, customerName: true, channel: true, placedAt: true,
+          customer: { select: { phone: true, firstName: true, lastName: true } },
+        },
+        take: 50_000,
+      }),
+      this.readTimes(rows.filter((r) => r.delivery === 'read' && r.messageId).map((r) => r.messageId as string)),
+    ]);
+    const orders: AnalyticsOrder[] = orderRows.map((o) => ({
+      id: o.id, orderNumber: o.orderNumber, total: Number(o.total), voucherCode: o.voucherCode, voucherDiscount: Number(o.voucherDiscount),
+      phone: o.customerPhone || o.customer?.phone || null,
+      name: o.customerName || (o.customer ? `${o.customer.firstName} ${o.customer.lastName}`.trim() : null),
+      channel: o.channel, placedAt: o.placedAt,
+    }));
+
+    const kinds = [...new Set(rows.map((r) => r.kind))];
+    const code = kind ? OFFER_VOUCHER[kind as OutreachKind] ?? null : null;
+    return {
+      kind: kind ?? 'ALL',
+      label: kind ? KIND_LABELS[kind as OutreachKind] ?? kind : 'Every WhatsApp message',
+      period: { days, from: start.toISOString(), to: now.toISOString() },
+      attributionDays: ATTRIBUTION_DAYS,
+      totals: funnel(rows, contacts, orders),
+      medianMinutesToRead: medianMinutesToRead(rows, readRows),
+      byDay: byDay(rows, start, now),
+      failureReasons: failureReasons(rows),
+      senders: bySender(rows),
+      byKind: kind ? [] : kinds
+        .map((k) => ({ kind: k, ...funnel(rows.filter((r) => r.kind === k), contacts, orders) }))
+        .sort((a, b) => b.accepted - a.accepted),
+      offer: code ? { ...(await this.offer(kind as OutreachKind, now)), ...voucherUse(code, rows, orders) } : null,
+      orders: recentAttributed(rows, orders, code),
+      coverage: kind && OUTREACH_KINDS.includes(kind as OutreachKind) ? await this.coverage(kind as OutreachKind) : null,
+    };
+  }
+
+  /** When each message was first read, from the delivery reports Meta sent. */
+  private async readTimes(messageIds: string[]): Promise<Map<string, Date>> {
+    const out = new Map<string, Date>();
+    for (let i = 0; i < messageIds.length; i += 1000) {
+      const reports = await this.prisma.whatsappMessageStatus.findMany({
+        where: { messageId: { in: messageIds.slice(i, i + 1000) }, status: 'read' },
+        select: { messageId: true, occurredAt: true },
+      });
+      for (const r of reports) out.set(r.messageId, r.occurredAt);
+    }
+    return out;
+  }
+
+  /** How many of each audience have this message, and how many could still be sent it (the same rules as "select everyone who has not"). */
+  private async coverage(kind: OutreachKind) {
+    const customerBase: Prisma.CustomerWhereInput = { isActive: true, phone: { not: '' } };
+    const [customers, customersLeft, contacts, received] = await Promise.all([
+      this.prisma.customer.count({ where: customerBase }),
+      this.prisma.customer.count({ where: { ...customerBase, whatsappOutreach: { none: { kind, ...RECEIVED } } } }),
+      this.prisma.whatsappContact.findMany({ where: this.contactWhere(), select: { phone: true } }),
+      this.receivedPhones(kind),
+    ]);
+    const contactsLeft = contacts.filter((c) => !received.has(c.phone)).length;
+    return {
+      customers: { total: customers, reached: customers - customersLeft, left: customersLeft },
+      contacts: { total: contacts.length, reached: contacts.length - contactsLeft, left: contactsLeft },
+    };
   }
 
   history(query: { skip?: number; take?: number }) {
