@@ -8,7 +8,7 @@ import { WhatsappSequenceService } from '../src/whatsapp-outreach/whatsapp-seque
 import { WhatsappWebhookController } from '../src/whatsapp-outreach/whatsapp-webhook.controller';
 import { WhatsAppOutreachService } from '../src/whatsapp-outreach/whatsapp-outreach.service';
 import {
-  NOTICE_TEXT, classifyKeyword, inSendWindow, parseWebhook, pickDelivery, sequenceDelaysHours, startOfNairobiDay, verifySignature,
+  NOTICE_TEXT, classifyKeyword, failurePlan, inSendWindow, parseWebhook, pickDelivery, sequenceDelaysHours, startOfNairobiDay, verifySignature,
 } from '../src/whatsapp-outreach/whatsapp-subscription';
 
 // --- pure rules ------------------------------------------------------------------------------------------------------
@@ -67,6 +67,15 @@ test('messages go out between 08:00 and 20:00 Nairobi time, the day counts from 
   assert.deepEqual(sequenceDelaysHours('1,2'), [24, 48, 72]);
 });
 
+test("a failure is counted against the person only when Meta pins it on the number", () => {
+  // The shop's problems: billing, the account, a template in review or missing, a link not set.
+  for (const code of ['131042', '131031', '132001', '132015', 'NO_LINK']) assert.deepEqual(failurePlan(code), { counts: false, retryInHours: 6 }, code);
+  // No answer from Meta at all: nothing is known about the number.
+  assert.deepEqual(failurePlan(undefined), { counts: false, retryInHours: 1 });
+  // The number itself.
+  assert.deepEqual(failurePlan('131026'), { counts: true, retryInHours: 24 });
+});
+
 // --- against a real database (KITS_TEST_DATABASE_URL, a scratch database) -----------------------------------------
 
 const url = process.env.KITS_TEST_DATABASE_URL;
@@ -96,7 +105,7 @@ async function world(opts: { sendText?: (to: string, body: string) => any; sendT
   const pages: any = { findOne: async () => ({ content: { community: { whatsappGroupUrl: 'https://chat.whatsapp.com/g', googleProfileUrl: 'https://g.page/r/x/review' } } }) };
   const outreach = new WhatsAppOutreachService(prisma as any, whatsapp, pages);
   const contacts = new WhatsappContactsService(prisma as any, whatsapp);
-  const sequence = new WhatsappSequenceService(prisma as any, whatsapp, outreach);
+  const sequence = new WhatsappSequenceService(prisma as any, whatsapp, outreach, contacts);
   const message = (from: string, text: string | null, extra: any = {}) => ({ id: `wamid.IN${Math.random()}`, from, name: 'Wanjiru K', type: 'text', text, referral: null, timestamp: null, ...extra });
   return { prisma, whatsapp, outreach, contacts, sequence, texts, templates, message, cleanup };
 }
@@ -231,7 +240,7 @@ db('the sequence sends the app, group and rating messages in turn, once each, on
 });
 
 db('a failing number is retried a few times and then given up on; someone who replies STOP while waiting is skipped', async () => {
-  const w = await world({ sendTemplate: () => ({ delivered: false, error: 'not on WhatsApp' }) });
+  const w = await world({ sendTemplate: () => ({ delivered: false, error: 'not on WhatsApp', errorCode: '131026' }) });
   try {
     const phone = `${PREFIX}00008`;
     await w.contacts.handleMessage(w.message(phone, 'Hi'));
@@ -250,6 +259,86 @@ db('a failing number is retried a few times and then given up on; someone who re
     const before = w.templates.length;
     await w.sequence.tick(inWindow());
     assert.equal(w.templates.length, before);
+  } finally { await w.cleanup(); await w.prisma.$disconnect(); }
+});
+
+db("a billing, template or network failure never drops anyone: it waits and retries without counting, and the person carries on", async () => {
+  let reply: any = { delivered: false, error: 'Payment issue', errorCode: '131042' };
+  const w = await world({ sendTemplate: () => reply });
+  try {
+    const phone = `${PREFIX}00011`;
+    await w.contacts.handleMessage(w.message(phone, 'Hi'));
+    const now = inWindow();
+    // Far more attempts than the five that used to drop someone.
+    for (const r of [reply, { delivered: false, error: 'Template not found', errorCode: '132001' }, reply, reply, reply, reply, { delivered: false, error: 'timeout' }]) {
+      reply = r;
+      await w.prisma.whatsappContact.update({ where: { phone }, data: { nextStepAt: new Date(now.getTime() - 1000) } });
+      assert.equal((await w.sequence.tick(now)).failed, 1);
+      const c = await w.prisma.whatsappContact.findUniqueOrThrow({ where: { phone } });
+      assert.equal(c.failures, 0);
+      assert.equal((c.nextStepAt!.getTime() - now.getTime()) / HOUR, r.errorCode ? 6 : 1);
+    }
+    reply = { delivered: true, messageId: 'wamid.TESTOK' };
+    await w.prisma.whatsappContact.update({ where: { phone }, data: { nextStepAt: new Date(now.getTime() - 1000) } });
+    assert.equal((await w.sequence.tick(now)).sent, 1);
+    assert.equal((await w.prisma.whatsappContact.findUniqueOrThrow({ where: { phone } })).nextStep, 1);
+  } finally { await w.cleanup(); await w.prisma.$disconnect(); }
+});
+
+db('people the sequence stopped for are counted as stopped, not as getting messages, and can be put back in line', async () => {
+  const w = await world();
+  try {
+    const a = `${PREFIX}00012`;
+    const b = `${PREFIX}00013`;
+    for (const phone of [a, b]) {
+      await w.contacts.handleMessage(w.message(phone, 'Hi'));
+      await w.prisma.whatsappContact.update({ where: { phone }, data: { failures: 5, nextStepAt: null } });
+    }
+    const stats = await w.contacts.stats();
+    assert.equal(stats.stuck, 2);
+    assert.equal(stats.inSequence, 0);
+    const ca = await w.prisma.whatsappContact.findUniqueOrThrow({ where: { phone: a } });
+    assert.deepEqual(await w.contacts.requeue(ca.id), { requeued: 1 });
+    const back = await w.prisma.whatsappContact.findUniqueOrThrow({ where: { phone: a } });
+    assert.equal(back.failures, 0);
+    assert.ok(back.nextStepAt);
+    // The other one stays stopped until everyone is put back.
+    assert.equal((await w.prisma.whatsappContact.findUniqueOrThrow({ where: { phone: b } })).nextStepAt, null);
+    assert.deepEqual(await w.contacts.requeue(), { requeued: 1 });
+    assert.equal((await w.contacts.stats()).stuck, 0);
+  } finally { await w.cleanup(); await w.prisma.$disconnect(); }
+});
+
+db('a failed notice is retried hourly while WhatsApp still allows a reply, then the first message waits a day after it', async () => {
+  let fail = true;
+  const w = await world({ sendText: () => (fail ? { delivered: false, error: 'billing' } : { delivered: true, messageId: 'wamid.TEXT' }) });
+  try {
+    const phone = `${PREFIX}00014`;
+    const stale = `${PREFIX}00015`;
+    await w.contacts.handleMessage(w.message(phone, 'Hi'));
+    await w.contacts.handleMessage(w.message(stale, 'Hi'));
+    const t0 = new Date();
+    // The stale one last wrote 30 hours ago: WhatsApp would refuse a free-form text now.
+    await w.prisma.whatsappContact.update({ where: { phone: stale }, data: { lastMessageAt: new Date(t0.getTime() - 30 * HOUR) } });
+    const textsTo = (p: string) => w.texts.filter((t) => t.to === p).length;
+    assert.equal(textsTo(phone), 1);
+
+    // Within the hour: not tried again.
+    assert.deepEqual(await w.contacts.retryNotices(new Date(t0.getTime() + 30 * 60_000)), { tried: 0, sent: 0 });
+    // After an hour the sequence check tries again (still failing), whatever the hour: it is a reply, not marketing.
+    await w.sequence.tick(new Date(t0.getTime() + 61 * 60_000));
+    assert.equal(textsTo(phone), 2);
+    fail = false;
+    const later = new Date(t0.getTime() + 2.5 * HOUR);
+    assert.deepEqual(await w.contacts.retryNotices(later), { tried: 1, sent: 1 });
+    const c = await w.prisma.whatsappContact.findUniqueOrThrow({ where: { phone } });
+    assert.ok(c.noticeSentAt);
+    assert.ok(c.nextStepAt!.getTime() >= later.getTime() + 24 * HOUR - 1000, 'first message a day after the notice');
+    // Told once; the stale contact is not texted by the retry, and is counted as waiting for them to write.
+    assert.deepEqual(await w.contacts.retryNotices(new Date(t0.getTime() + 5 * HOUR)), { tried: 0, sent: 0 });
+    assert.equal(textsTo(stale), 1);
+    const stats = await w.contacts.stats();
+    assert.deepEqual([stats.notToldWaiting, stats.notToldRetrying], [1, 0]);
   } finally { await w.cleanup(); await w.prisma.$disconnect(); }
 });
 

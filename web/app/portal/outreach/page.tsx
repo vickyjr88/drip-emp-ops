@@ -20,6 +20,7 @@ import {
   AuthProfile, TOKEN_KEY, apiRequest, canReadRbacFor, formatDateTime, hasPermission, loadProfile, roleLabelFor,
 } from '../accounting/lib';
 import { AUTO_KIND_LABELS, Audience, OutreachResults, countdown } from './outreach-results';
+import '../sales-report/sales-report.css';
 import './outreach.css';
 
 type Kind = 'APP' | 'GROUP' | 'REVIEW' | 'GOOGLE_REVIEW' | 'SHOE_RANGE' | 'LOCATION' | 'JAMHURI';
@@ -41,10 +42,16 @@ type HistoryRow = {
   triggeredBy: string; createdAt: string; customer?: { firstName: string; lastName: string } | null;
 };
 
-type ContactStats = { subscribed: number; stopped: number; trade: number; inSequence: number; finished: number; inMautic: number; mauticFailing: number; autoSubscribe: boolean };
+type ContactStats = {
+  subscribed: number; stopped: number; trade: number; inSequence: number; finished: number; inMautic: number; mauticFailing: number; autoSubscribe: boolean;
+  /** Owed a message with none due: the sequence stopped for them. */
+  stuck?: number;
+  /** Never sent the "you will get updates" notice: still retried hourly, or waiting for them to write again. */
+  notToldRetrying?: number; notToldWaiting?: number;
+};
 type Contact = {
   id: string; phone: string; name: string | null; adHeadline: string | null; subscribed: boolean; unsubscribedReason: string | null;
-  nextStep: number; nextStepAt: string | null; lastMessageAt: string; noticeSentAt: string | null;
+  nextStep: number; nextStepAt: string | null; lastMessageAt: string; noticeSentAt: string | null; failures?: number;
 };
 type FacebookStatus = {
   enabled: boolean; configured: boolean; webhookSecretSet: boolean; pageId: string | null; subscribed: boolean; subscriptionError: string | null;
@@ -114,6 +121,7 @@ export default function OutreachPage() {
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [facebook, setFacebook] = useState<FacebookStatus | null>(null);
   const [facebookRows, setFacebookRows] = useState<FacebookRow[]>([]);
+  const [requeueing, setRequeueing] = useState(false);
   const [errorMessage, setErrorMessage] = useErrorState();
   const [, setFeedback] = useFeedbackState();
 
@@ -143,6 +151,21 @@ export default function OutreachPage() {
     setFacebook(fb);
     setFacebookRows(fbPage?.items ?? []);
   }, []);
+
+  /** Puts one person, or everyone the onboarding sequence stopped for, back in line for their next message. */
+  const requeue = async (id?: string) => {
+    if (!token) return;
+    setRequeueing(true);
+    try {
+      const out = await apiRequest<{ requeued: number }>(id ? `/whatsapp-contacts/${id}/requeue` : '/whatsapp-contacts/requeue', { method: 'POST' }, token);
+      setFeedback(out.requeued ? `${out.requeued} back in line: the next message goes at the next check (every 10 minutes, 08:00 to 20:00).` : 'Nobody needed putting back.');
+      await loadContacts(token);
+    } catch (error) {
+      setErrorMessage(error);
+    } finally {
+      setRequeueing(false);
+    }
+  };
 
   const loadStatus = useCallback(async (authToken: string) => {
     const st = await apiRequest<Status>('/whatsapp-outreach/status', { method: 'GET' }, authToken);
@@ -584,8 +607,31 @@ export default function OutreachPage() {
                       app, group and rating messages a day or more apart, between 08:00 and 20:00. Resellers, wholesalers and suppliers are recorded but never messaged.
                       {contactStats.autoSubscribe ? '' : ' Automatic subscription is switched off on this server.'}
                     </p>
+                    {contactStats.stuck ? (
+                      <div className="srp-alert" style={{ marginBottom: 10 }}>
+                        <span>
+                          <strong>{contactStats.stuck} {contactStats.stuck === 1 ? 'person has' : 'people have'} stopped getting the onboarding messages</strong> after
+                          repeated failures. Put them back in line once the cause is fixed (billing, a template, the links); each gets their next message at the next check.
+                        </span>
+                        {canSend ? (
+                          <button type="button" className="portal-ghost-btn" disabled={requeueing} onClick={() => void requeue()}>
+                            {requeueing ? 'Putting back…' : `Put ${contactStats.stuck} back in line`}
+                          </button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    {contactStats.notToldRetrying || contactStats.notToldWaiting ? (
+                      <div className="srp-alert" style={{ marginBottom: 10 }}>
+                        <span>
+                          <strong>{(contactStats.notToldRetrying ?? 0) + (contactStats.notToldWaiting ?? 0)} never received the &ldquo;you will get updates&rdquo; message</strong>, so
+                          they get no onboarding messages yet.
+                          {contactStats.notToldRetrying ? ` ${contactStats.notToldRetrying} wrote in the last day and are retried every hour.` : ''}
+                          {contactStats.notToldWaiting ? ` ${contactStats.notToldWaiting} wrote more than a day ago: WhatsApp only allows that message within 24 hours of theirs, so they are told when they next write.` : ''}
+                        </span>
+                      </div>
+                    ) : null}
                     <div className="portal-stat-grid" style={{ marginBottom: 12 }}>
-                      <div className="portal-stat"><span>Subscribed</span><h3>{contactStats.subscribed}</h3><span className="portal-stat-note">{contactStats.inSequence} still getting messages, {contactStats.finished} finished</span></div>
+                      <div className="portal-stat"><span>Subscribed</span><h3>{contactStats.subscribed}</h3><span className="portal-stat-note">{contactStats.inSequence} still getting messages, {contactStats.finished} finished{contactStats.stuck ? `, ${contactStats.stuck} stopped` : ''}</span></div>
                       <div className="portal-stat"><span>Replied STOP</span><h3>{contactStats.stopped}</h3></div>
                       <div className="portal-stat"><span>Trade contacts</span><h3>{contactStats.trade}</h3><span className="portal-stat-note">Never messaged</span></div>
                       <div className="portal-stat"><span>In Mautic</span><h3>{contactStats.inMautic}</h3><span className="portal-stat-note">{contactStats.mauticFailing ? `${contactStats.mauticFailing} could not be sent yet, retrying` : 'Tagged whatsapp-subscriber or whatsapp-unsubscribed'}</span></div>
@@ -603,9 +649,18 @@ export default function OutreachPage() {
                                   {c.subscribed ? <span className="portal-chip is-success">Subscribed</span> : <span className="portal-chip is-muted">{c.unsubscribedReason === 'TRADE' ? 'Trade contact' : 'Replied STOP'}</span>}
                                   {c.subscribed && !c.noticeSentAt ? <span className="portal-chip is-danger" style={{ marginLeft: 6 }}>Not told yet</span> : null}
                                 </td>
-                                <td>{c.subscribed && c.nextStep < STEP_LABEL.length && c.nextStepAt ? `${STEP_LABEL[c.nextStep]}, ${formatDateTime(c.nextStepAt)}` : c.subscribed ? 'Finished' : '—'}</td>
+                                <td>
+                                  {!c.subscribed ? '—'
+                                    : c.nextStep >= STEP_LABEL.length ? 'Finished'
+                                    : !c.noticeSentAt ? 'Waits for the notice'
+                                    : c.nextStepAt ? `${STEP_LABEL[c.nextStep]}, ${formatDateTime(c.nextStepAt)}`
+                                    : <span className="portal-chip is-dense is-danger" title={c.failures ? `${c.failures} failed attempts` : undefined}>Stopped before {STEP_LABEL[c.nextStep]}</span>}
+                                </td>
                                 <td>{formatDateTime(c.lastMessageAt)}</td>
                                 <td>
+                                  {c.subscribed && canSend && c.noticeSentAt && c.nextStep < STEP_LABEL.length && !c.nextStepAt ? (
+                                    <button type="button" className="portal-inline-btn" style={{ marginRight: 6 }} disabled={requeueing} onClick={() => void requeue(c.id)}>Try again</button>
+                                  ) : null}
                                   {c.subscribed && canSend ? (
                                     <button type="button" className="portal-inline-btn" onClick={async () => {
                                       if (!token || !(await dialog.confirm({ title: 'Unsubscribe this person?', message: `${c.name || c.phone} will not get any more messages. Use this when they ask you another way.`, confirmLabel: 'Unsubscribe' }))) return;

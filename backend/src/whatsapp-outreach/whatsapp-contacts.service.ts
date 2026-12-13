@@ -6,7 +6,7 @@ import { paginate } from '../common/pagination.util';
 import { OwnerNotificationService } from '../email-log/owner-notification.service';
 import {
   InboundMessage, DeliveryStatus, NOTICE_TEXT, RESUBSCRIBED_TEXT, STOPPED_TEXT, SEQUENCE,
-  ACCOUNT_LEVEL_ERRORS, classifyKeyword, pickDelivery, sequenceDelaysHours,
+  NOTICE_RETRY_HOURS, NOTICE_WINDOW_HOURS, SHOP_SIDE_ERRORS, classifyKeyword, pickDelivery, sequenceDelaysHours,
 } from './whatsapp-subscription';
 
 const HOUR_MS = 3_600_000;
@@ -42,15 +42,61 @@ export class WhatsappContactsService {
   }
 
   /** Sends the notice once. The claim is atomic, so Meta delivering the same webhook twice (it does) cannot send it twice. */
-  private async sendNotice(contactId: string, phone: string) {
-    const claimed = await this.prisma.whatsappContact.updateMany({ where: { id: contactId, noticeSentAt: null }, data: { noticeSentAt: new Date() } });
-    if (claimed.count !== 1) return;
+  private async sendNotice(contactId: string, phone: string, now = new Date()): Promise<boolean> {
+    const claimed = await this.prisma.whatsappContact.updateMany({ where: { id: contactId, noticeSentAt: null }, data: { noticeSentAt: now, noticeTriedAt: now } });
+    if (claimed.count !== 1) return false;
     const sent = await this.whatsapp.sendText(phone, NOTICE_TEXT);
     if (!sent.delivered) {
-      // Not told, so not subscribed in practice: the sequence waits for a notice, and the next message they send retries it.
+      // Not told, so not subscribed in practice: the sequence waits for a notice. retryNotices tries again hourly while WhatsApp
+      // still allows a free-form reply, and the next message they send tries again too.
       await this.prisma.whatsappContact.update({ where: { id: contactId }, data: { noticeSentAt: null } });
       this.logger.warn(`Could not send the subscription notice to ${phone}: ${sent.error}`);
+      return false;
     }
+    // A notice that went out late must not be followed at once by an onboarding message that fell due while it was failing.
+    const firstAt = new Date(now.getTime() + sequenceDelaysHours()[0] * HOUR_MS);
+    await this.prisma.whatsappContact.updateMany({ where: { id: contactId, nextStep: 0, nextStepAt: { lt: firstAt } }, data: { nextStepAt: firstAt } });
+    return true;
+  }
+
+  /**
+   * Sends the notice again to people it failed for, at most hourly each, while their last message is under 23 hours old: after 24
+   * WhatsApp refuses a free-form text, and the notice can then only go when they write again. Claimed per person first, so the
+   * two backend slots never both send it.
+   */
+  async retryNotices(now = new Date()): Promise<{ tried: number; sent: number }> {
+    const due = await this.prisma.whatsappContact.findMany({
+      where: {
+        subscribed: true,
+        noticeSentAt: null,
+        lastMessageAt: { gt: new Date(now.getTime() - NOTICE_WINDOW_HOURS * HOUR_MS) },
+        OR: [{ noticeTriedAt: null }, { noticeTriedAt: { lte: new Date(now.getTime() - NOTICE_RETRY_HOURS * HOUR_MS) } }],
+      },
+      orderBy: { lastMessageAt: 'asc' },
+      select: { id: true, phone: true, noticeTriedAt: true },
+      take: 25,
+    });
+    let tried = 0;
+    let sent = 0;
+    for (const contact of due) {
+      const claimed = await this.prisma.whatsappContact.updateMany({ where: { id: contact.id, noticeSentAt: null, noticeTriedAt: contact.noticeTriedAt }, data: { noticeTriedAt: now } });
+      if (claimed.count !== 1) continue;
+      tried += 1;
+      if (await this.sendNotice(contact.id, contact.phone, now)) sent += 1;
+    }
+    return { tried, sent };
+  }
+
+  /**
+   * Puts people the sequence stopped for (five failures, or no due date left while a message is still owed) back in line, so they
+   * get their next message at the next check. One person, or everyone stopped. Returns how many.
+   */
+  async requeue(id?: string, now = new Date()): Promise<{ requeued: number }> {
+    const out = await this.prisma.whatsappContact.updateMany({
+      where: { ...(id ? { id } : {}), subscribed: true, noticeSentAt: { not: null }, nextStep: { lt: SEQUENCE.length }, nextStepAt: null },
+      data: { failures: 0, nextStepAt: now },
+    });
+    return { requeued: out.count };
   }
 
   /** What to do with one message someone sent the shop. */
@@ -154,7 +200,7 @@ export class WhatsappContactsService {
     const contact = await this.prisma.whatsappContact.findUnique({ where: { id: contactId } });
     // Only the step they were just moved past: if they have moved further on, that message is not what is owed.
     if (!contact || !contact.subscribed || contact.nextStep !== index + 1) return;
-    const accountLevel = Boolean(errorCode && ACCOUNT_LEVEL_ERRORS.has(errorCode));
+    const accountLevel = Boolean(errorCode && SHOP_SIDE_ERRORS.has(errorCode));
     const failures = accountLevel ? contact.failures : contact.failures + 1;
     await this.prisma.whatsappContact.update({
       where: { id: contactId },
@@ -167,16 +213,27 @@ export class WhatsappContactsService {
   }
 
   async stats() {
-    const [subscribed, stopped, trade, waiting, finished, inMautic, mauticFailing] = await Promise.all([
+    const now = new Date();
+    const owed = { subscribed: true, nextStep: { lt: SEQUENCE.length } };
+    const [subscribed, stopped, trade, waiting, finished, inMautic, mauticFailing, stuck, notToldRetrying, notToldWaiting] = await Promise.all([
       this.prisma.whatsappContact.count({ where: { subscribed: true } }),
       this.prisma.whatsappContact.count({ where: { unsubscribedReason: 'STOP' } }),
       this.prisma.whatsappContact.count({ where: { unsubscribedReason: 'TRADE' } }),
-      this.prisma.whatsappContact.count({ where: { subscribed: true, nextStep: { lt: SEQUENCE.length } } }),
+      // Still getting messages means told, owed a message and with a date for it: not stopped, not waiting for the notice.
+      this.prisma.whatsappContact.count({ where: { ...owed, noticeSentAt: { not: null }, nextStepAt: { not: null } } }),
       this.prisma.whatsappContact.count({ where: { subscribed: true, nextStep: { gte: SEQUENCE.length } } }),
       this.prisma.whatsappContact.count({ where: { mauticContactId: { not: null } } }),
       this.prisma.whatsappContact.count({ where: { mauticError: { not: null } } }),
+      // Owed a message but with nothing due: the sequence stopped for them (five failures, or an unusable number).
+      this.prisma.whatsappContact.count({ where: { ...owed, noticeSentAt: { not: null }, nextStepAt: null } }),
+      // Never told: still inside WhatsApp's 24 h reply window (retried hourly), or past it (told when they next write).
+      this.prisma.whatsappContact.count({ where: { subscribed: true, noticeSentAt: null, lastMessageAt: { gt: new Date(now.getTime() - NOTICE_WINDOW_HOURS * HOUR_MS) } } }),
+      this.prisma.whatsappContact.count({ where: { subscribed: true, noticeSentAt: null, lastMessageAt: { lte: new Date(now.getTime() - NOTICE_WINDOW_HOURS * HOUR_MS) } } }),
     ]);
-    return { subscribed, stopped, trade, inSequence: waiting, finished, inMautic, mauticFailing, autoSubscribe: autoSubscribeEnabled() };
+    return {
+      subscribed, stopped, trade, inSequence: waiting, finished, inMautic, mauticFailing, autoSubscribe: autoSubscribeEnabled(),
+      stuck, notToldRetrying, notToldWaiting,
+    };
   }
 
   list(query: { skip?: number; take?: number; search?: string }) {

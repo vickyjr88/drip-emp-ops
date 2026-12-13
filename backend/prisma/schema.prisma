@@ -2542,6 +2542,8 @@ model WhatsappContact {
   unsubscribedAt     DateTime?
   /// When the "you will get updates, reply STOP to opt out" message was sent. Sent once.
   noticeSentAt       DateTime?
+  /// When the notice was last attempted. A notice that failed is retried hourly while WhatsApp still allows a free-form reply (24 h after they last wrote).
+  noticeTriedAt      DateTime?
   /// Which onboarding message is next (0 = the app, 1 = the group, 2 = the rating; 3 = finished) and when it is due.
   nextStep           Int       @default(0)
   nextStepAt         DateTime?

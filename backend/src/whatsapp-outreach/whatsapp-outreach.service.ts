@@ -297,8 +297,8 @@ export class WhatsAppOutreachService {
    * rules as everywhere else: nobody who replied STOP, nobody who already received this message (whoever sent it), and a
    * message with no link is not sent. Recorded in the same log.
    */
-  async sendToPhone(params: { kind: OutreachKind; phone: string; name?: string | null; contactId?: string; triggeredBy: string }): Promise<{ outcome: 'SENT' | 'FAILED' | 'SKIPPED'; detail?: string }> {
-    if (!this.whatsapp.isConfigured) return { outcome: 'FAILED', detail: 'WhatsApp is not configured on this server.' };
+  async sendToPhone(params: { kind: OutreachKind; phone: string; name?: string | null; contactId?: string; triggeredBy: string }): Promise<{ outcome: 'SENT' | 'FAILED' | 'SKIPPED'; detail?: string; errorCode?: string }> {
+    if (!this.whatsapp.isConfigured) return { outcome: 'FAILED', detail: 'WhatsApp is not configured on this server.', errorCode: 'NOT_CONFIGURED' };
     const phone = this.whatsapp.normalisePhone(params.phone);
     if (!phone) return { outcome: 'SKIPPED', detail: 'No usable phone number' };
     if (await this.repliedStop(phone)) return { outcome: 'SKIPPED', detail: 'Replied STOP' };
@@ -306,7 +306,7 @@ export class WhatsAppOutreachService {
       return { outcome: 'SKIPPED', detail: 'Already sent' };
     }
     const link = needsLink(params.kind) ? (await this.links())[params.kind] : null;
-    if (needsLink(params.kind) && !link) return { outcome: 'FAILED', detail: `There is no link for "${KIND_LABELS[params.kind]}" yet.` };
+    if (needsLink(params.kind) && !link) return { outcome: 'FAILED', detail: `There is no link for "${KIND_LABELS[params.kind]}" yet.`, errorCode: 'NO_LINK' };
 
     const template = templateFor(params.kind);
     const sent = await this.whatsapp.sendTemplate(phone, templateParams(params.kind, params.name, link), template);
@@ -318,7 +318,8 @@ export class WhatsAppOutreachService {
         },
       })
       .catch((error) => this.logger.warn(`Could not record outreach to ${phone}: ${error instanceof Error ? error.message : error}`));
-    return sent.delivered ? { outcome: 'SENT' } : { outcome: 'FAILED', detail: sent.error };
+    // Meta's error code goes back with the failure: the sequence uses it to tell the shop's problems from the person's.
+    return sent.delivered ? { outcome: 'SENT' } : { outcome: 'FAILED', detail: sent.error, errorCode: sent.errorCode };
   }
 
   // -------------------------------------------------------------------------------------------------------------------

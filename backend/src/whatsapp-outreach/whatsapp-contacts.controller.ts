@@ -24,6 +24,19 @@ export class WhatsappContactsController {
     return this.service.list({ skip: query.skip, take: query.take, search });
   }
 
+  /** Everyone the onboarding sequence stopped for goes back in line for their next message. */
+  @Post('requeue')
+  @Permissions(buildPermissionKey('Customer', 'update'))
+  requeueAll() {
+    return this.service.requeue();
+  }
+
+  @Post(':id/requeue')
+  @Permissions(buildPermissionKey('Customer', 'update'))
+  requeue(@Param('id') id: string) {
+    return this.service.requeue(id);
+  }
+
   @Post(':id/unsubscribe')
   @Permissions(buildPermissionKey('Customer', 'update'))
   unsubscribe(@Param('id') id: string) {

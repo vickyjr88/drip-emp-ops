@@ -138,6 +138,18 @@ notice and then 2 and 3 days apart (`WHATSAPP_SEQUENCE_DELAYS_HOURS=24,48,72`): 
 - **Guards:** messages go out 08:00 to 20:00 Nairobi time only; never more than `WHATSAPP_DAILY_SEND_CAP` (default 200) template
   messages a day, under Meta's 250 for an unverified business; nobody is put through the sequence until the notice has actually been
   sent; a number that keeps failing is given up on after 5 tries. `WHATSAPP_AUTO_SUBSCRIBE=false` switches it off (STOP still works).
+- **Whose fault a failure is:** only a failure Meta pins on the number (for example 131026, not on WhatsApp) counts towards the 5
+  tries, retried a day later. The shop's own problems never count and are retried in 6 hours: billing and account errors
+  (131042, 131031, 131048), throughput limits, a template that is missing, in review, paused or sent with the wrong variables
+  (132xxx), and a message with no link set. A request Meta never answered (a timeout) is retried in an hour. Before Dec 2026 every
+  failure counted and was retried every 30 minutes, so a two-hour billing or template problem dropped everyone due a message.
+- **A notice that failed** is retried every hour, at any time of day (it is a reply, not marketing), while the person's last message
+  is under 23 hours old: after 24 hours WhatsApp refuses a free-form text, and the notice can only go when they write again. Once
+  it goes, their first onboarding message is a full day later (`noticeTriedAt`, migration `20261213120000_whatsapp_notice_retry`).
+- **Stopped people are shown and can be put back:** "People who messaged us" counts people the sequence stopped for (owed a
+  message with none due) and people never told, instead of counting them as still getting messages, and marks each row
+  ("Stopped before the group", "Waits for the notice"). "Put N back in line" (`POST /whatsapp-contacts/requeue`) and a row's
+  "Try again" (`POST /whatsapp-contacts/:id/requeue`) reset their failures and make the next message due at the next check.
 - **Which ad:** a click-to-WhatsApp ad's details arrive with the first message and are stored (ad id, headline, click id).
 - **Delivery reports:** Meta's reports (delivered, read, failed with the reason) are stored and shown on Daily Report and in
   "Recent messages". Until now a message Meta *accepted* was shown as sent whether or not it arrived.

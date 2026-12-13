@@ -1,9 +1,9 @@
-import { Injectable, Logger, OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
+import { Injectable, Logger, OnApplicationBootstrap, OnApplicationShutdown, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { WhatsAppService } from '../daily-report/whatsapp.service';
 import { WhatsAppOutreachService } from './whatsapp-outreach.service';
-import { autoSubscribeEnabled } from './whatsapp-contacts.service';
-import { SEQUENCE, inSendWindow, sequenceDelaysHours, startOfNairobiDay } from './whatsapp-subscription';
+import { WhatsappContactsService, autoSubscribeEnabled } from './whatsapp-contacts.service';
+import { SEQUENCE, failurePlan, inSendWindow, sequenceDelaysHours, startOfNairobiDay } from './whatsapp-subscription';
 
 const TICK_MS = 10 * 60_000;
 const HOUR_MS = 3_600_000;
@@ -31,6 +31,7 @@ export class WhatsappSequenceService implements OnApplicationBootstrap, OnApplic
     private readonly prisma: PrismaService,
     private readonly whatsapp: WhatsAppService,
     private readonly outreach: WhatsAppOutreachService,
+    @Optional() private readonly contacts?: WhatsappContactsService,
   ) {}
 
   onApplicationBootstrap() {
@@ -54,7 +55,13 @@ export class WhatsappSequenceService implements OnApplicationBootstrap, OnApplic
 
   async tick(now: Date = new Date()): Promise<{ sent: number; failed: number; skipped: number }> {
     const result = { sent: 0, failed: 0, skipped: 0 };
-    if (!autoSubscribeEnabled() || !this.whatsapp.isConfigured || !inSendWindow(now)) return result;
+    if (!autoSubscribeEnabled() || !this.whatsapp.isConfigured) return result;
+    // Notices that failed are a reply to the person's own message, not marketing, so they are retried at any hour while WhatsApp allows it.
+    if (this.contacts) {
+      const notices = await this.contacts.retryNotices(now);
+      if (notices.tried) this.logger.log(`WhatsApp notices retried: ${notices.sent} sent, ${notices.tried - notices.sent} failed again.`);
+    }
+    if (!inSendWindow(now)) return result;
 
     const cap = Number(process.env.WHATSAPP_DAILY_SEND_CAP || 200);
     let sentToday = await this.prisma.whatsappOutreach.count({ where: { status: 'SENT', createdAt: { gte: startOfNairobiDay(now) } } });
@@ -89,11 +96,20 @@ export class WhatsappSequenceService implements OnApplicationBootstrap, OnApplic
         });
         if (outcome.outcome === 'SENT') { result.sent += 1; sentToday += 1; } else result.skipped += 1;
       } else if (outcome.outcome === 'FAILED') {
-        const failures = contact.failures + 1;
-        // Left to retry after the lease; given up on after MAX_FAILURES so one bad number is not retried for ever.
-        await this.prisma.whatsappContact.update({ where: { id: contact.id }, data: { failures, ...(failures >= MAX_FAILURES ? { nextStepAt: null } : {}) } });
+        // The shop's problems (billing, a template, a missing link) and unanswered requests wait and retry without counting
+        // against the person; only a failure Meta pins on the number counts, and five of those give up on it.
+        const plan = failurePlan(outcome.errorCode);
+        const failures = plan.counts ? contact.failures + 1 : contact.failures;
+        const givenUp = failures >= MAX_FAILURES;
+        await this.prisma.whatsappContact.update({
+          where: { id: contact.id },
+          data: { failures, nextStepAt: givenUp ? null : new Date(now.getTime() + plan.retryInHours * HOUR_MS) },
+        });
         result.failed += 1;
-        this.logger.warn(`Onboarding message ${kind} to ${contact.phone} failed (${failures}/${MAX_FAILURES}): ${outcome.detail}`);
+        this.logger.warn(
+          `Onboarding message ${kind} to ${contact.phone} failed${outcome.errorCode ? ` (${outcome.errorCode})` : ''}: ${outcome.detail}. `
+          + (plan.counts ? `${failures}/${MAX_FAILURES}${givenUp ? ', given up' : `, retry in ${plan.retryInHours} h`}` : `Not their fault: retry in ${plan.retryInHours} h`),
+        );
       } else {
         // Skipped for good: they replied STOP, or the number is unusable.
         await this.prisma.whatsappContact.update({ where: { id: contact.id }, data: { nextStepAt: null } });

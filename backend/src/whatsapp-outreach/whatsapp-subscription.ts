@@ -138,6 +138,32 @@ export function sequenceDelaysHours(raw = process.env.WHATSAPP_SEQUENCE_DELAYS_H
  */
 export const ACCOUNT_LEVEL_ERRORS = new Set(['131042', '131031', '131048']);
 
+/**
+ * Failures that are the shop's to fix, not the person's: the account-level ones above, throughput limits, a template that is
+ * missing, in review, paused, disabled or sent with the wrong variables, and a message with no link set (NO_LINK). The onboarding
+ * sequence retries these later without counting them against the person, so fixing the cause lets everyone carry on. Counting them
+ * once dropped every contact due a message during a two-hour template or billing problem, for good.
+ */
+export const SHOP_SIDE_ERRORS = new Set([
+  ...ACCOUNT_LEVEL_ERRORS,
+  '4', '80007', '130429', '131056',
+  '132000', '132001', '132005', '132007', '132012', '132015', '132016',
+  'NO_LINK', 'NOT_CONFIGURED',
+]);
+
+/** How a failed onboarding send is handled: count it against the person, or wait and try again without counting. */
+export function failurePlan(errorCode: string | null | undefined): { counts: boolean; retryInHours: number } {
+  if (errorCode && SHOP_SIDE_ERRORS.has(errorCode)) return { counts: false, retryInHours: 6 };
+  // No code: the request never got an answer from Meta (a timeout, a network fault). Nothing is known about the number.
+  if (!errorCode) return { counts: false, retryInHours: 1 };
+  return { counts: true, retryInHours: 24 };
+}
+
+/** WhatsApp allows a free-form text (the notice) only within 24 hours of the person's last message; 23 leaves a margin. */
+export const NOTICE_WINDOW_HOURS = 23;
+/** A failed notice is tried again at most this often. */
+export const NOTICE_RETRY_HOURS = 1;
+
 const EAT_MS = 3 * 3_600_000;
 
 /** Marketing messages go out between 08:00 and 20:00 Nairobi time, never in the middle of the night. */
