@@ -92,7 +92,21 @@ export type BiCommissionFact = {
 export type BiRefundFact = {
   amount: number;
   processedAt: Date;
+  /** Status of each shop order the refund is linked to (via receipt -> invoice). Empty when not linked to an order. */
+  orderStatuses?: string[];
+  storeIds?: string[];
 };
+
+/**
+ * A processed refund is taken off profit unless every order it belongs to is already REFUNDED or
+ * CANCELLED: those orders' revenue is already left out of sales, so deducting the refund too would
+ * count the same money twice.
+ */
+export const refundAlreadyExcluded = (r: BiRefundFact) =>
+  (r.orderStatuses?.length ?? 0) > 0 && r.orderStatuses!.every((s) => CLOSED_STATUSES.includes(s));
+
+/** Cost of one unit of stock, or null when the variant has no cost price. Missing costs are never guessed. */
+export const stockUnitCost = (v: { costKes: number | null }) => v.costKes;
 
 export const isConfirmed = (o: { status: string }) => CONFIRMED_STATUSES.includes(o.status);
 
@@ -181,7 +195,10 @@ function summariseWindow(
   const adCost = round2(adSpend.reduce((s, a) => s + a.amountKes, 0));
   const operatingExpenses = round2(expenses.reduce((s, e) => s + e.amountKes, 0));
   const payrollCost = round2(payroll.reduce((s, p) => s + p.grossTotal + p.employerCostTotal, 0));
-  const refundTotal = round2(refunds.reduce((s, r) => s + r.amount, 0));
+  const countedRefunds = refunds.filter((r) => !refundAlreadyExcluded(r));
+  const refundTotal = round2(countedRefunds.reduce((s, r) => s + r.amount, 0));
+  const refundsOnClosedOrders = round2(refunds.filter(refundAlreadyExcluded).reduce((s, r) => s + r.amount, 0));
+  const wagesExpenses = round2(expenses.filter((e) => e.category === 'WAGES').reduce((s, e) => s + e.amountKes, 0));
 
   const totalOpex = round2(commissionCost + adCost + operatingExpenses + payrollCost);
   const netContribution = round2(grossProfit - totalOpex - refundTotal);
@@ -224,6 +241,8 @@ function summariseWindow(
     operatingExpenses,
     payrollCost,
     refundTotal,
+    refundsOnClosedOrders,
+    wagesExpenses,
     totalOpex,
     netContribution,
     netMarginPct,
@@ -289,6 +308,16 @@ export function detectAnomalies(
       title: `${round1(100 - cur.costCoveragePct)}% of sold units lack cost price`,
       detail: `${cur.unitsSold - cur.costedUnits} of ${cur.unitsSold} units have no costKes on the variant, so profit reads higher than true cost.`,
       metric: `${cur.costCoveragePct}% costed`,
+    });
+  }
+
+  if (withFinancials && cur.payrollCost > 0 && cur.wagesExpenses > 0) {
+    alerts.push({
+      id: 'wages-and-payroll',
+      severity: 'info',
+      title: 'Payroll and shop wages are both in this period',
+      detail: `Payroll runs add KES ${Math.round(cur.payrollCost).toLocaleString('en-KE')} and WAGES expenses add KES ${Math.round(cur.wagesExpenses).toLocaleString('en-KE')}. Both are counted. If any shop attendant is paid through payroll and also keyed in as a WAGES expense, their pay is counted twice: remove one of the two entries.`,
+      metric: `KES ${Math.round(cur.wagesExpenses).toLocaleString('en-KE')} wages`,
     });
   }
 
@@ -469,10 +498,17 @@ function classifyRfm(recencyDays: number, frequency: number, monetary: number, m
   return highValue && recencyDays <= 60 ? 'Promising' : 'One-Time';
 }
 
+/** The fields of an order the customer figures read; no lines or payments. */
+export type BiCustomerOrderFact = Pick<
+  BiOrderFact,
+  'id' | 'channel' | 'customerId' | 'customerName' | 'customerPhone' | 'customerEmail' | 'source' | 'medium' | 'total' | 'placedAt'
+>;
+
 export function computeCustomerBi(
-  allRetailConfirmedOrders: BiOrderFact[],
+  allRetailConfirmedOrders: BiCustomerOrderFact[],
   adSpendAllTime: BiAdSpendFact[],
   now: Date,
+  period?: { from: string; to: string },
 ) {
   const sorted = [...allRetailConfirmedOrders].sort((a, b) => a.placedAt.getTime() - b.placedAt.getTime());
 
@@ -677,6 +713,16 @@ export function computeCustomerBi(
 
   const repeatBuyers = buyerList.filter((b) => b.orders > 1).length;
 
+  // Buyers who ordered inside the chosen period, and how many of them were buying for the first time.
+  const inPeriod = (d: Date) => !period || (localDateKey(d) >= period.from && localDateKey(d) <= period.to);
+  const periodBuyerKeys = new Set<string>();
+  for (const o of sorted) {
+    if (!inPeriod(o.placedAt)) continue;
+    const key = buyerKey({ id: o.id, customerId: o.customerId, phone: o.customerPhone, email: o.customerEmail });
+    if (!key.startsWith('o:')) periodBuyerKeys.add(key);
+  }
+  const periodNewBuyers = [...periodBuyerKeys].filter((k) => inPeriod(buyers.get(k)!.firstAt)).length;
+
   return {
     summary: {
       trackedBuyers: buyerList.length,
@@ -685,6 +731,9 @@ export function computeCustomerBi(
       avgLtv: buyerList.length ? round2(totalRevenue / buyerList.length) : 0,
       medianSpend: round2(medianSpend),
       medianDaysToSecondOrder,
+      periodBuyers: periodBuyerKeys.size,
+      periodNewBuyers,
+      periodReturningBuyers: periodBuyerKeys.size - periodNewBuyers,
     },
     rfmSegments,
     cohorts,
@@ -821,16 +870,21 @@ export function computeMerchandisingBi(
     const snap = productById.get(p.productId);
     let invCost = 0;
     let invUnits = 0;
+    let invUncosted = 0;
     if (snap) {
       for (const v of snap.variants) {
         const owned = v.onHand + v.onConsignment;
         invUnits += owned;
-        invCost += owned * (v.costKes ?? v.priceKes * 0.6);
+        const unitCost = stockUnitCost(v);
+        if (unitCost === null) invUncosted += owned;
+        else invCost += owned * unitCost;
       }
     }
     const grossProfit = round2(p.revenue - p.cogs);
     const annualizedGp = (grossProfit / safeDays) * 365;
-    const gmroi = withFinancials && invCost > 0 ? round2(annualizedGp / invCost) : null;
+    // GMROI only when every unit held and every unit sold has a cost price; a partial cost would overstate it.
+    const fullyCosted = invUncosted === 0 && p.costedUnits === p.units;
+    const gmroi = withFinancials && fullyCosted && invCost > 0 ? round2(annualizedGp / invCost) : null;
     const marginPct = withFinancials && p.revenue > 0 ? round1((grossProfit / p.revenue) * 100) : null;
 
     return {
@@ -878,6 +932,11 @@ export function computeMerchandisingBi(
   let totalInventoryCost = 0;
   let totalInventoryRetail = 0;
   let totalInventoryUnits = 0;
+  let uncostedInventoryUnits = 0;
+  let uncostedInventoryRetail = 0;
+  // For overall GMROI: stock cost and period gross profit of fully-costed products only, so both sides match.
+  let gmroiStockCost = 0;
+  let gmroiGrossProfit = 0;
 
   for (const p of products) {
     let prodUnits = 0;
@@ -886,18 +945,31 @@ export function computeMerchandisingBi(
     const outSizes: string[] = [];
     const inStockSizes: string[] = [];
 
+    let prodUncosted = 0;
     for (const v of p.variants) {
       const owned = v.onHand + v.onConsignment;
       prodUnits += owned;
       prodRetail += owned * v.priceKes;
-      prodCost += owned * (v.costKes ?? v.priceKes);
+      const unitCost = stockUnitCost(v);
+      if (unitCost === null) {
+        prodUncosted += owned;
+        uncostedInventoryRetail += owned * v.priceKes;
+      } else {
+        prodCost += owned * unitCost;
+      }
       if (v.sellable <= 0) outSizes.push(v.name);
       else inStockSizes.push(`${v.name} (${v.sellable})`);
     }
 
     totalInventoryUnits += prodUnits;
+    uncostedInventoryUnits += prodUncosted;
     totalInventoryRetail = round2(totalInventoryRetail + prodRetail);
     totalInventoryCost = round2(totalInventoryCost + prodCost);
+    const sold = prodPerf.get(p.id);
+    if (prodUncosted === 0 && (!sold || sold.costedUnits === sold.units)) {
+      gmroiStockCost += prodCost;
+      gmroiGrossProfit += sold ? sold.revenue - sold.cogs : 0;
+    }
 
     const cat = catPerf.get(p.categoryName) ?? { category: p.categoryName, units: 0, revenue: 0, cogs: 0, stockCost: 0, stockRetail: 0 };
     cat.stockCost = round2(cat.stockCost + prodCost);
@@ -939,10 +1011,8 @@ export function computeMerchandisingBi(
 
   brokenSizes.sort((a, b) => (b.views + b.whatsappTaps * 3 + b.periodUnitsSold * 5) - (a.views + a.whatsappTaps * 3 + a.periodUnitsSold * 5));
 
-  const totalPeriodCogs = [...prodPerf.values()].reduce((s, p) => s + p.cogs, 0);
-  const totalPeriodGp = totalProdRev - totalPeriodCogs;
-  const overallGmroi = withFinancials && totalInventoryCost > 0
-    ? round2(((totalPeriodGp / safeDays) * 365) / totalInventoryCost)
+  const overallGmroi = withFinancials && gmroiStockCost > 0
+    ? round2(((gmroiGrossProfit / safeDays) * 365) / gmroiStockCost)
     : null;
 
   return {
@@ -951,6 +1021,8 @@ export function computeMerchandisingBi(
       totalInventoryUnits,
       totalInventoryRetail,
       totalInventoryCost: withFinancials ? totalInventoryCost : null,
+      uncostedInventoryUnits,
+      uncostedInventoryRetail: round2(uncostedInventoryRetail),
       overallGmroi,
       brokenSizeCount: brokenSizes.length,
       abcAProfitSharePct: totalProdRev > 0 ? round1((abcSummary.A.revenue / totalProdRev) * 100) : 0,

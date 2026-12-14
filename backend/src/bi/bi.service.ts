@@ -80,6 +80,9 @@ type OrderRow = Prisma.OrderGetPayload<{ select: typeof ORDER_SELECT }>;
 
 const num = (v: Prisma.Decimal | number | null | undefined) => Number(v ?? 0);
 
+/** How far before the chosen period the Customers tab looks for each buyer's history (LTV, first order). */
+const CUSTOMER_HISTORY_DAYS = 730;
+
 @Injectable()
 export class BiService {
   constructor(private readonly prisma: PrismaService) {}
@@ -216,9 +219,37 @@ export class BiService {
       }),
       this.prisma.refund.findMany({
         where: { status: 'PROCESSED', processedAt: this.between(from, to) },
-        select: { amount: true, processedAt: true },
+        select: {
+          amount: true,
+          processedAt: true,
+          receipt: {
+            select: {
+              allocations: { select: { invoice: { select: { sourceType: true, sourceId: true, storeId: true } } } },
+            },
+          },
+        },
       }),
     ]);
+
+    // A refund is tied to shop orders through receipt -> allocation -> invoice (sourceType ORDER).
+    // Look up those orders' status and store, so a refund on an order already marked REFUNDED or
+    // CANCELLED (whose revenue is already out of the figures) is not taken off a second time.
+    const refundOrderIds = [
+      ...new Set(
+        refunds.flatMap((r) =>
+          r.receipt.allocations
+            .map((a) => (a.invoice.sourceType === 'ORDER' ? a.invoice.sourceId : null))
+            .filter((id): id is string => Boolean(id)),
+        ),
+      ),
+    ];
+    const refundOrders = refundOrderIds.length
+      ? await this.prisma.order.findMany({
+          where: { id: { in: refundOrderIds } },
+          select: { id: true, status: true, storeId: true },
+        })
+      : [];
+    const refundOrderById = new Map(refundOrders.map((o) => [o.id, o]));
 
     // Charge each month's payroll only for the days of that month inside the window, so a 7-day view
     // doesn't carry a full month, and a 30-day view spanning two months doesn't carry two.
@@ -255,7 +286,20 @@ export class BiService {
       payroll,
       refunds: refunds
         .filter((r): r is typeof r & { processedAt: Date } => r.processedAt !== null)
-        .map<BiRefundFact>((r) => ({ amount: num(r.amount), processedAt: r.processedAt })),
+        .map<BiRefundFact>((r) => {
+          const linked = r.receipt.allocations.map((a) => a.invoice);
+          const orders = linked
+            .map((inv) => (inv.sourceType === 'ORDER' && inv.sourceId ? refundOrderById.get(inv.sourceId) : undefined))
+            .filter((o): o is NonNullable<typeof o> => Boolean(o));
+          const storeIds = [...new Set([...orders.map((o) => o.storeId), ...linked.map((inv) => inv.storeId)].filter((x): x is string => Boolean(x)))];
+          return {
+            amount: num(r.amount),
+            processedAt: r.processedAt,
+            orderStatuses: orders.map((o) => o.status),
+            storeIds,
+          };
+        })
+        .filter((r) => !storeId || (r.storeIds ?? []).includes(storeId)),
     };
   }
 
@@ -370,27 +414,79 @@ export class BiService {
   }
 
   async customers(query: BiQueryDto) {
-    const now = new Date();
+    // Customer figures are read "as at" the end of the chosen period: orders after `to` are left out,
+    // and recency is measured from then. Lifetime value needs history from before `from`, so the look-back
+    // reaches CUSTOMER_HISTORY_DAYS before the start rather than every order ever placed.
+    const r = this.resolveRange(query);
+    const historyFrom = shiftDateKey(r.from, -CUSTOMER_HISTORY_DAYS);
+    const window = this.between(historyFrom, r.to);
+    const asOf = new Date(Math.min(Date.now(), window.lt.getTime() - 1));
+
     const rows = await this.prisma.order.findMany({
       where: {
         ...this.orderWhere(query),
         priceTier: 'RETAIL',
         status: { in: CONFIRMED_STATUSES as any },
+        placedAt: window,
       },
       orderBy: { placedAt: 'asc' },
-      select: ORDER_SELECT,
+      // Only what the customer figures read: no order lines or payments.
+      select: {
+        id: true,
+        channel: true,
+        customerId: true,
+        customerName: true,
+        customerPhone: true,
+        customerEmail: true,
+        sessionId: true,
+        total: true,
+        placedAt: true,
+        customer: { select: { firstName: true, lastName: true, phone: true, email: true } },
+      },
     });
-    const [orders, adSpend] = await Promise.all([
-      this.mapOrders(rows),
-      this.prisma.adSpend.findMany({ select: { day: true, source: true, amountKes: true } }),
-    ]);
 
-    return computeCustomerBi(
-      orders,
-      adSpend.map((a) => ({ day: a.day, source: a.source, amountKes: num(a.amountKes) })),
-      now,
-    );
+    const sessionIds = [...new Set(rows.map((o) => o.sessionId).filter((x): x is string => Boolean(x)))];
+    const [sessions, adSpend] = await Promise.all([
+      sessionIds.length
+        ? this.prisma.storefrontEvent.findMany({
+            where: { type: 'SESSION_START', sessionId: { in: sessionIds } },
+            select: { sessionId: true, source: true, medium: true },
+          })
+        : Promise.resolve([]),
+      this.prisma.adSpend.findMany({
+        where: { day: { gte: new Date(`${historyFrom}T00:00:00.000Z`), lte: new Date(`${r.to}T23:59:59.999Z`) } },
+        select: { day: true, source: true, amountKes: true },
+      }),
+    ]);
+    const sessionMap = new Map(sessions.map((x) => [x.sessionId, x]));
+
+    const orders = rows.map((o) => {
+      const sess = o.sessionId ? sessionMap.get(o.sessionId) : undefined;
+      return {
+        id: o.id,
+        channel: o.channel,
+        customerId: o.customerId,
+        customerName: o.customerName || (o.customer ? `${o.customer.firstName} ${o.customer.lastName}`.trim() : null),
+        customerPhone: o.customerPhone ?? o.customer?.phone ?? null,
+        customerEmail: o.customerEmail ?? o.customer?.email ?? null,
+        source: sess?.source ?? null,
+        medium: sess?.medium ?? null,
+        total: num(o.total),
+        placedAt: o.placedAt,
+      };
+    });
+
+    return {
+      period: { from: r.from, to: r.to, historyFrom, asOf: localDateKey(asOf) },
+      ...computeCustomerBi(
+        orders,
+        adSpend.map((a) => ({ day: a.day, source: a.source, amountKes: num(a.amountKes) })),
+        asOf,
+        { from: r.from, to: r.to },
+      ),
+    };
   }
+
 
   async merchandising(query: BiQueryDto, withFinancials: boolean) {
     const r = this.resolveRange(query);

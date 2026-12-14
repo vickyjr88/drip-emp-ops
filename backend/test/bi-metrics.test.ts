@@ -324,3 +324,76 @@ test('payroll is charged only for the days of each month inside the window', () 
   assert.equal(payrollOverlapFactor(nov, '2026-12-01', '2026-12-31'), 0);
   assert.equal(payrollOverlapFactor(nov, '2026-01-01', '2026-12-31'), 1);
 });
+
+function execInputs(over: Partial<Parameters<typeof computeExecutiveBi>[0]> = {}): Parameters<typeof computeExecutiveBi>[0] {
+  return {
+    from: '2026-11-01', to: '2026-11-15', prevFrom: '2026-10-17', prevTo: '2026-10-31', todayKey: '2026-11-15',
+    orders: [makeOrder({ total: 4000 })], prevOrders: [],
+    expenses: [], prevExpenses: [], adSpend: [], prevAdSpend: [], commissions: [], prevCommissions: [],
+    payroll: [], prevPayroll: [], refunds: [], prevRefunds: [], withFinancials: true,
+    ...over,
+  };
+}
+
+test('a refund on an order already marked REFUNDED or CANCELLED is not deducted again', () => {
+  const at = new Date('2026-11-08T10:00:00Z');
+  const res = computeExecutiveBi(execInputs({
+    refunds: [
+      { amount: 1000, processedAt: at, orderStatuses: ['REFUNDED'] }, // revenue already excluded
+      { amount: 300, processedAt: at, orderStatuses: ['DELIVERED'] }, // partial refund on a kept sale
+      { amount: 200, processedAt: at, orderStatuses: [] }, // not linked to any order
+      { amount: 50, processedAt: at }, // older shape, no link info
+    ],
+  }));
+  // GP = 4000 - 2200 = 1800; counted refunds = 300 + 200 + 50 = 550
+  assert.equal(res.kpis.netContribution?.value, 1250);
+  assert.equal(res.waterfall.find((w) => w.key === 'refunds')?.amount, -550);
+});
+
+test('payroll and WAGES expenses in the same period raise a double-count warning', () => {
+  const both = computeExecutiveBi(execInputs({
+    payroll: [{ periodMonth: new Date('2026-11-01'), grossTotal: 1000, employerCostTotal: 0 }],
+    expenses: [{ spentOn: new Date('2026-11-05'), category: 'WAGES', amountKes: 700, storeId: 's1' }],
+  }));
+  assert.ok(both.anomalies.some((a) => a.id === 'wages-and-payroll'));
+
+  const payrollOnly = computeExecutiveBi(execInputs({
+    payroll: [{ periodMonth: new Date('2026-11-01'), grossTotal: 1000, employerCostTotal: 0 }],
+    expenses: [{ spentOn: new Date('2026-11-05'), category: 'RIDER', amountKes: 700, storeId: 's1' }],
+  }));
+  assert.ok(!payrollOnly.anomalies.some((a) => a.id === 'wages-and-payroll'));
+});
+
+test('stock with no cost price is left out of inventory cost and GMROI, never guessed', () => {
+  const product = (id: string, costKes: number | null): BiProductSnapshot => ({
+    id, name: id, slug: id, line: 'SHOP', brand: 'Nike', categoryName: 'Sneakers',
+    createdAt: new Date('2026-10-01'), lastSoldAt: null, views: 0, whatsappTaps: 0,
+    variants: [{ id: `${id}-v`, name: 'EUR 42', priceKes: 4000, costKes, sellable: 10, onHand: 10, onConsignment: 0 }],
+  });
+  const orders = [makeOrder()]; // p1: 4000 revenue, cost 2200
+  const res = computeMerchandisingBi(orders, [product('p1', 2000), product('p2', null)], 30, new Date('2026-11-15'), true);
+
+  assert.equal(res.summary.totalInventoryCost, 20000); // p1 only: 10 x 2000
+  assert.equal(res.summary.uncostedInventoryUnits, 10);
+  assert.equal(res.summary.uncostedInventoryRetail, 40000);
+  // Overall GMROI over fully-costed products: (1800 / 30 * 365) / 20000
+  assert.equal(res.summary.overallGmroi, Math.round(((1800 / 30) * 365 / 20000) * 100) / 100);
+  // Aging cost value matches the same rule
+  assert.equal(res.agingBuckets.reduce((s, b) => s + (b.costValue ?? 0), 0), 20000);
+});
+
+test('customer figures count buyers inside the chosen period, new vs returning', () => {
+  const o = (phone: string, day: string) =>
+    makeOrder({ customerPhone: phone, placedAt: new Date(`${day}T10:00:00Z`) });
+  const orders = [
+    o('0711000001', '2026-09-10'), // returning: first order before the period
+    o('0711000001', '2026-11-05'),
+    o('0711000002', '2026-11-06'), // new in period
+    o('0711000003', '2026-09-20'), // not in period
+  ];
+  const res = computeCustomerBi(orders, [], new Date('2026-11-15T20:00:00Z'), { from: '2026-11-01', to: '2026-11-15' });
+  assert.equal(res.summary.trackedBuyers, 3);
+  assert.equal(res.summary.periodBuyers, 2);
+  assert.equal(res.summary.periodNewBuyers, 1);
+  assert.equal(res.summary.periodReturningBuyers, 1);
+});

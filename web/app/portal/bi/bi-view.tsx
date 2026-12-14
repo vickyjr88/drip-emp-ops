@@ -80,7 +80,11 @@ type ExecutiveResp = {
 };
 
 type CustomersResp = {
+  period: { from: string; to: string; historyFrom: string; asOf: string };
   summary: {
+    periodBuyers: number;
+    periodNewBuyers: number;
+    periodReturningBuyers: number;
     trackedBuyers: number;
     repeatBuyers: number;
     overallRepeatRatePct: number;
@@ -125,6 +129,8 @@ type MerchandisingResp = {
     totalInventoryUnits: number;
     totalInventoryRetail: number;
     totalInventoryCost: number | null;
+    uncostedInventoryUnits: number;
+    uncostedInventoryRetail: number;
     overallGmroi: number | null;
     brokenSizeCount: number;
     abcAProfitSharePct: number;
@@ -651,6 +657,13 @@ export function BiView() {
                   <>
                     <div className="bi-tiles">
                       <div className="bi-tile">
+                        <span className="bi-tile-label">Buyers In This Period</span>
+                        <span className="bi-tile-value">{customers.summary.periodBuyers}</span>
+                        <span className="bi-tile-sub">
+                          {customers.summary.periodNewBuyers} new · {customers.summary.periodReturningBuyers} returning
+                        </span>
+                      </div>
+                      <div className="bi-tile">
                         <span className="bi-tile-label">Recognised Retail Buyers</span>
                         <span className="bi-tile-value">{customers.summary.trackedBuyers}</span>
                         <span className="bi-tile-sub">{customers.summary.repeatBuyers} repeat buyers</span>
@@ -658,7 +671,7 @@ export function BiView() {
                       <div className="bi-tile">
                         <span className="bi-tile-label">Repeat Purchase Rate</span>
                         <span className="bi-tile-value">{customers.summary.overallRepeatRatePct}%</span>
-                        <span className="bi-tile-sub">All-time retail buyers with 2+ orders</span>
+                        <span className="bi-tile-sub">Buyers with 2+ orders, {customers.period.historyFrom} to {customers.period.asOf}</span>
                       </div>
                       <div className="bi-tile">
                         <span className="bi-tile-label">Average Lifetime Value</span>
@@ -862,6 +875,12 @@ export function BiView() {
                         <span className="bi-tile-sub">
                           {merchandising.summary.overallGmroi !== null ? `GMROI: ${merchandising.summary.overallGmroi}x` : 'Cost restricted'}
                         </span>
+                        {merchandising.summary.totalInventoryCost !== null && merchandising.summary.uncostedInventoryUnits > 0 ? (
+                          <span className="bi-tile-sub">
+                            Excludes {merchandising.summary.uncostedInventoryUnits.toLocaleString('en-KE')} units with no cost price
+                            (retail {kes(merchandising.summary.uncostedInventoryRetail)})
+                          </span>
+                        ) : null}
                       </div>
                       <div className="bi-tile">
                         <span className="bi-tile-label">Broken-Size Products</span>
