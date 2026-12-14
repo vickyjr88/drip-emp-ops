@@ -35,6 +35,7 @@ export type PortalNavKey =
   | 'salesReport'
   | 'analytics'
   | 'insights'
+  | 'bi'
   | 'dailyReport'
   | 'social'
   | 'statusKit'
@@ -77,6 +78,7 @@ const PAGE_TITLES: Record<PortalNavKey, string> = {
   salesReport: 'Sales Report',
   analytics: 'Analytics',
   insights: 'Insights',
+  bi: 'Business Intelligence',
   dailyReport: 'Daily Report',
   social: 'Social Posting',
   statusKit: 'WhatsApp Status',

@@ -1,0 +1,322 @@
+/* Business Intelligence workspace styles. Reuses portal & chart tokens from globals.css. */
+
+.bi-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.bi-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bi-presets button {
+  border: 1px solid #1a1c1c;
+  background: #fff;
+  color: #1a1c1c;
+  border-radius: 999px;
+  padding: 6px 12px;
+  font: 700 12.5px 'Manrope', sans-serif;
+  cursor: pointer;
+  min-height: 36px;
+}
+
+.bi-presets button.is-on {
+  background: #1a1c1c;
+  color: #fff;
+}
+
+.bi-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.bi-filters input[type="date"],
+.bi-filters select {
+  min-height: 38px;
+  padding: 6px 10px;
+  border: 1px solid var(--eef-border);
+  background: #fff;
+  font: inherit;
+  border-radius: 6px;
+}
+
+.bi-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.bi-tabs button {
+  border: 1px solid #1a1c1c;
+  background: #fff;
+  color: #1a1c1c;
+  border-radius: 8px;
+  padding: 9px 15px;
+  font: 700 13px 'Manrope', sans-serif;
+  cursor: pointer;
+  min-height: 40px;
+}
+
+.bi-tabs button.is-on {
+  background: #1a1c1c;
+  color: #fff;
+}
+
+.bi-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-bottom: 18px;
+}
+
+.bi-tile {
+  background: #fff;
+  border: 1px solid var(--eef-border);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.bi-tile-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #5a5c5c;
+}
+
+.bi-tile-value {
+  font-family: 'Libre Caslon Text', serif;
+  font-size: 1.45rem;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+}
+
+.bi-tile-sub {
+  font-size: 12px;
+  color: #5a5c5c;
+}
+
+.bi-delta {
+  font-size: 12px;
+  font-weight: 700;
+}
+.bi-delta.is-good { color: #1b7a43; }
+.bi-delta.is-bad { color: #a4161a; }
+.bi-delta.is-flat { color: #5a5c5c; }
+
+.bi-grid-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 18px;
+  align-items: start;
+}
+
+.bi-grid-2 > * {
+  min-width: 0;
+  margin: 0 !important;
+}
+
+.bi-alerts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+
+.bi-alert {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  border-radius: 8px;
+  font-size: 13.5px;
+}
+.bi-alert.is-warn { background: #fff8e1; border: 1px solid #f0d98a; }
+.bi-alert.is-bad { background: #fdecec; border: 1px solid #f5b7b1; }
+.bi-alert.is-info { background: #eef3fb; border: 1px solid #c3d3f0; }
+
+.bi-alert-badge {
+  font-weight: 700;
+  font-size: 12px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(26, 28, 28, 0.08);
+  white-space: nowrap;
+}
+
+/* Waterfall chart */
+.bi-waterfall {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bi-wf-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 190px) minmax(0, 1fr) 110px;
+  gap: 10px;
+  align-items: center;
+  font-size: 13px;
+}
+
+.bi-wf-label {
+  color: var(--chart-ink);
+  font-weight: 600;
+}
+
+.bi-wf-row.is-subtotal .bi-wf-label,
+.bi-wf-row.is-total .bi-wf-label {
+  font-weight: 800;
+}
+
+.bi-wf-track {
+  position: relative;
+  height: 18px;
+  background: #f3f4f4;
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.bi-wf-bar {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  border-radius: 3px;
+}
+
+.bi-wf-val {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* Cohort heatmap */
+.bi-cohort-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}
+
+.bi-cohort-table th,
+.bi-cohort-table td {
+  padding: 7px 8px;
+  border-bottom: 1px solid #eef0f0;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.bi-cohort-table th:first-child,
+.bi-cohort-table td:first-child {
+  text-align: left;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.bi-cohort-cell {
+  border-radius: 4px;
+  font-weight: 700;
+}
+
+/* Standard BI data table */
+.bi-table-scroll {
+  overflow-x: auto;
+}
+
+.bi-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.bi-table th {
+  text-align: left;
+  font-size: 11px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #5a5c5c;
+  padding: 7px 10px 7px 0;
+  border-bottom: 1px solid var(--eef-border);
+  white-space: nowrap;
+}
+
+.bi-table td {
+  padding: 8px 10px 8px 0;
+  border-bottom: 1px solid #eef0f0;
+  vertical-align: top;
+}
+
+.bi-table th.num,
+.bi-table td.num {
+  text-align: right;
+  padding-right: 0;
+  padding-left: 10px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.bi-pill {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  background: #eef0f0;
+  color: #1a1c1c;
+}
+.bi-pill.is-A, .bi-pill.is-good { background: #e3f5eb; color: #166534; }
+.bi-pill.is-B, .bi-pill.is-warn { background: #fef3c7; color: #92400e; }
+.bi-pill.is-C, .bi-pill.is-bad { background: #fee2e2; color: #991b1b; }
+
+.bi-card-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.bi-card-head h3 {
+  margin: 0;
+}
+
+.bi-card-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+@media (max-width: 1100px) {
+  .bi-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bi-grid-2 { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 720px) {
+  .bi-tiles { gap: 8px; }
+  .bi-tile { padding: 10px 12px; }
+  .bi-tile-value { font-size: 1.15rem; }
+  .bi-wf-row { grid-template-columns: 1fr 90px; }
+  .bi-wf-track { display: none; }
+}
+
+@media print {
+  .bi-tabs, .bi-controls, .bi-card-actions button { display: none !important; }
+  .bi-grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .bi-tiles { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}

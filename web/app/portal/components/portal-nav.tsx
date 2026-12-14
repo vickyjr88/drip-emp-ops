@@ -17,7 +17,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Banknote, BarChart3, Bell, BellRing, Boxes, CalendarDays, ClipboardList, FileText, HandCoins, Handshake, Image as ImageIcon, Images, Landmark, LayoutDashboard,
-  LayoutGrid, Lightbulb, type LucideIcon, Megaphone, MessageCircle, MessageCircleQuestion, Package, PenLine, Plus, Receipt, ScrollText, Search,
+  LayoutGrid, Lightbulb, type LucideIcon, Megaphone, MessageCircle, MessageCircleQuestion, Package, PenLine, PieChart, Plus, Receipt, ScrollText, Search,
   Settings,
   Share2, ShieldCheck, Shirt, ShoppingCart, Sparkles, Star, Store, Tag, TrendingUp, Upload, UserCog, UserPlus, UsersRound, Wallet, Watch,
 } from 'lucide-react';
@@ -79,6 +79,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: 'salesReport', href: '/portal/sales-report', label: 'Sales Report', icon: TrendingUp, needs: 'order.read' },
       { key: 'analytics', href: '/portal/analytics', label: 'Analytics', icon: BarChart3 },
       { key: 'insights', href: '/portal/insights', label: 'Insights', icon: Lightbulb, needs: 'customer.read' },
+      { key: 'bi', href: '/portal/bi', label: 'Business Intelligence', icon: PieChart, needs: 'order.read' },
       { key: 'dailyReport', href: '/portal/daily-report', label: 'Daily Report', icon: ClipboardList, needs: 'daily-report-setting.read' },
       { key: 'expenses', href: '/portal/expenses', label: 'Expenses', icon: HandCoins, needs: 'expense.read' },
       { key: 'accounting', href: '/portal/accounting', label: 'Accounting', icon: Landmark, needs: 'journal-entry.read' },

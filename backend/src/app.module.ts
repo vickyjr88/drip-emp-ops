@@ -68,6 +68,7 @@ import { PageContentModule } from './page-content/page-content.module';
 import { ReminderModule } from './reminders/reminder.module';
 import { DailyReportModule } from './daily-report/daily-report.module';
 import { SalesReportModule } from './sales-report/sales-report.module';
+import { BiModule } from './bi/bi.module';
 import { SocialPostingModule } from './social-posting/social-posting.module';
 import { CredentialsModule } from './credentials/credentials.module';
 import { ShareKitModule } from './share-kit/share-kit.module';
@@ -142,6 +143,7 @@ import { PdfModule } from './pdf/pdf.module';
     ReminderModule,
     DailyReportModule,
     SalesReportModule,
+    BiModule,
     WhatsAppOutreachModule,
     FacebookCommentsModule,
     SocialPostingModule,
