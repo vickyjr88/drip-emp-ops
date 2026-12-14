@@ -409,6 +409,7 @@ export const DEFAULT_CONTENT: Record<PageSlug, Record<string, any>> = {
       heading: 'Follow Us',
       facebook: '',
       instagram: '',
+      threads: '',
       tiktok: '',
       linkedin: '',
     },

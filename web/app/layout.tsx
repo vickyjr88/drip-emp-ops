@@ -57,7 +57,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   // second field to keep in sync. A failed fetch (fetchPageContent returns
   // null) just means no sameAs this render, not a broken layout.
   const footerContent = await fetchPageContent('footer');
-  const socialUrls = ['facebook', 'instagram', 'tiktok', 'x', 'linkedin', 'youtube']
+  const socialUrls = ['facebook', 'instagram', 'threads', 'tiktok', 'x', 'linkedin', 'youtube']
     .map((key) => contentValue(footerContent, `social.${key}`, ''))
     .filter(Boolean);
 

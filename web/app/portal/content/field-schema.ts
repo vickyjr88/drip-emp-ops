@@ -728,6 +728,7 @@ export const PAGE_SCHEMAS: PageSchema[] = [
           { path: 'social.x', label: 'X URL', type: 'text' },
           { path: 'social.facebook', label: 'Facebook URL', type: 'text' },
           { path: 'social.instagram', label: 'Instagram URL', type: 'text' },
+          { path: 'social.threads', label: 'Threads URL', type: 'text' },
           { path: 'social.tiktok', label: 'TikTok URL', type: 'text' },
           { path: 'social.youtube', label: 'YouTube URL', type: 'text' },
           { path: 'social.linkedin', label: 'LinkedIn URL', type: 'text' },
