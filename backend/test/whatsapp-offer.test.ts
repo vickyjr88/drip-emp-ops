@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { templateFor, templateParams } from '../src/whatsapp-outreach/whatsapp-outreach.kinds';
+import { OFFER_VOUCHER, templateFor, templateParams } from '../src/whatsapp-outreach/whatsapp-outreach.kinds';
 import { WhatsAppOutreachService } from '../src/whatsapp-outreach/whatsapp-outreach.service';
 
 // 10:00 Nairobi on Saturday 12 December 2026; the voucher ends at 23:59:59 Nairobi on Monday 14 December.
@@ -53,6 +53,12 @@ function harness(opts: {
 }
 
 const c = (id: string, phone: string, name: string | null, extra: Partial<Contact> = {}): Contact => ({ id, phone, name, subscribed: true, unsubscribedReason: null, ...extra });
+
+test('the Christmas template takes the first name only and is tied to XMAS300', () => {
+  assert.equal(templateFor('CHRISTMAS'), 'drip_christmas_offer');
+  assert.deepEqual(templateParams('CHRISTMAS', 'wanjiku muthoni', null), ['Wanjiku']);
+  assert.equal(OFFER_VOUCHER.CHRISTMAS, 'XMAS300');
+});
 
 test('the Jamhuri template takes the first name only, with no link', () => {
   assert.equal(templateFor('JAMHURI'), 'drip_jamhuri_offer');

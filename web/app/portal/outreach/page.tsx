@@ -23,7 +23,7 @@ import { AUTO_KIND_LABELS, Audience, OutreachResults, countdown } from './outrea
 import '../sales-report/sales-report.css';
 import './outreach.css';
 
-type Kind = 'APP' | 'GROUP' | 'REVIEW' | 'GOOGLE_REVIEW' | 'SHOE_RANGE' | 'LOCATION' | 'JAMHURI';
+type Kind = 'APP' | 'GROUP' | 'REVIEW' | 'GOOGLE_REVIEW' | 'SHOE_RANGE' | 'LOCATION' | 'JAMHURI' | 'CHRISTMAS';
 type KindStatus = { kind: Kind; label: string; template: string; link: string | null; linkReady: boolean; fixedText?: boolean; nameOnly?: boolean };
 type Offer = { code: string; endsAt: string | null; live: boolean };
 type Status = { configured: boolean; kinds: KindStatus[]; offers?: Partial<Record<Kind, Offer>>; sendWindowOpen?: boolean; dailyCap?: number; sentToday?: number };
@@ -61,13 +61,14 @@ type FacebookRow = { id: string; fromName: string | null; message: string | null
 const STEP_LABEL = ['the app', 'the group', 'the rating request'];
 const DELIVERY_LABEL: Record<string, string> = { sent: 'Reached WhatsApp', delivered: 'Delivered', read: 'Read', failed: 'Not delivered' };
 
-const SHORT: Record<Kind, string> = { APP: 'App', GROUP: 'Group', REVIEW: 'Rating', GOOGLE_REVIEW: 'Review', SHOE_RANGE: 'Range', LOCATION: 'Location', JAMHURI: 'Jamhuri offer' };
+const SHORT: Record<Kind, string> = { APP: 'App', GROUP: 'Group', REVIEW: 'Rating', GOOGLE_REVIEW: 'Review', SHOE_RANGE: 'Range', LOCATION: 'Location', JAMHURI: 'Jamhuri offer', CHRISTMAS: 'Christmas offer' };
 /** The approved template text, as the customer sees it. {name} and {link} are filled per person. Fixed-text templates are not copied here. */
 const PREVIEW: Partial<Record<Kind, string>> = {
   APP: 'Hi {name}, thanks for joining Drip Emporium. Order faster and track your pairs in our app: {link} See you in the app!',
   GROUP: 'Hi {name}, join the Drip Emporium WhatsApp group for new arrivals and offers before anyone else: {link} See you there!',
   REVIEW: 'Hi {name}, enjoying your Drip Emporium shoes? A quick rating on Google helps other shoppers find us: {link} Thank you!',
   JAMHURI: 'Hi {name}, happy Jamhuri Day from Drip Emporium! 🇰🇪 Get KES 500 off your order with code JAMHURI500 until midnight on Monday 14 December. Shop at https://dripemporium.store or show the code in our shop. Reply STOP to opt out.',
+  CHRISTMAS: 'Hi {name}, merry Christmas from Drip Emporium! 🎄 Get KES 300 off every order with code XMAS300 until the end of 31 December. Shop at https://dripemporium.store or show the code in our shop. Reply STOP to opt out.',
 };
 const BATCH = 25;
 const TABS: Array<[Tab, string]> = [['results', 'Results'], ['send', 'Send a message'], ['activity', 'Activity']];

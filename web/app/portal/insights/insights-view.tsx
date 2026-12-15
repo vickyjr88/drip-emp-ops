@@ -477,7 +477,7 @@ type WhatsappReport = {
   ads: Array<{ adSourceId: string | null; headline: string | null; chats: number; stopped: number; orders: number; revenueKes: number }>;
   chatsToOrders: { chats: number; buyers: number; orders: number; revenueKes: number };
 };
-const KIND_NAME: Record<string, string> = { APP: 'Download the app', GROUP: 'Join the group', REVIEW: 'Rate us on Google', GOOGLE_REVIEW: 'Google review (full)', SHOE_RANGE: 'Our range of shoes', LOCATION: 'Where to find us' };
+const KIND_NAME: Record<string, string> = { APP: 'Download the app', GROUP: 'Join the group', REVIEW: 'Rate us on Google', GOOGLE_REVIEW: 'Google review (full)', SHOE_RANGE: 'Our range of shoes', LOCATION: 'Where to find us', JAMHURI: 'Jamhuri Day offer', CHRISTMAS: 'Christmas offer' };
 
 /** WhatsApp: who messaged the shop and from which ad, who opted out, what was sent and whether it arrived, and which chats became orders. */
 function WhatsappTab({ token, from, to }: { token: string; from: string; to: string }) {

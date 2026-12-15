@@ -65,7 +65,11 @@ db('the till and the website take the code off, charge the rest, and refuse a co
   try {
     // The migration puts the real code in, ending at midnight on Monday in Nairobi.
     const seeded = await prisma.voucher.findUniqueOrThrow({ where: { code: 'JAMHURI500' } });
-    assert.deepEqual([Number(seeded.amountKes), seeded.endsAt.toISOString(), seeded.isActive, seeded.showOnSite], [500, END.toISOString(), true, true]);
+    // Still usable, but off the banner once the Christmas code came in.
+    assert.deepEqual([Number(seeded.amountKes), seeded.endsAt.toISOString(), seeded.isActive, seeded.showOnSite], [500, END.toISOString(), true, false]);
+    // Christmas: KES 300, to the end of Thursday 31 December in Nairobi, on the banner.
+    const xmas = await prisma.voucher.findUniqueOrThrow({ where: { code: 'XMAS300' } });
+    assert.deepEqual([Number(xmas.amountKes), xmas.endsAt.toISOString(), xmas.isActive, xmas.showOnSite], [300, '2026-12-31T20:59:59.999Z', true, true]);
 
     const soon = new Date(Date.now() + 86_400_000);
     await prisma.voucher.create({ data: { code: `${TAG}LIVE`, name: 'Live', amountKes: 500, endsAt: soon } });

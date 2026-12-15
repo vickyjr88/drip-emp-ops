@@ -79,6 +79,7 @@ export class WhatsAppOutreachService {
       LOCATION: null,
       // The offer text is complete in the template apart from the name.
       JAMHURI: null,
+      CHRISTMAS: null,
     };
   }
 

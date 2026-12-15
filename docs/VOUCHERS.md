@@ -1,6 +1,8 @@
 # Voucher codes
 
-A fixed amount off the goods on one order, between two dates. The first is `JAMHURI500`: KES 500 off, to midnight (Nairobi) on Monday 14 December 2026.
+A fixed amount off the goods on one order, between two dates. The first was `JAMHURI500`: KES 500 off, to midnight (Nairobi) on Monday 14 December 2026, later extended in production to the end of Tuesday 15 December.
+`XMAS300` (migration `20261215120000_christmas_voucher`) is KES 300 off every order to the end of Thursday 31 December 2026 in Nairobi,
+and is the one on the website banner; the same migration took `JAMHURI500` off the banner.
 
 ## Using one
 - **Website:** the shopper types the code in the cart (or taps the offer there) and pays the lower total. A WhatsApp order from the cart carries the code, and the new-order screen applies it when staff turn the lead into an order.

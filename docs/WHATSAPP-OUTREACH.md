@@ -42,10 +42,19 @@ is live (active, started, not ended); after the end date the screen shows it as 
 | Template name | Screen label | Voucher | Setting to rename it |
 |---|---|---|---|
 | `drip_jamhuri_offer` | Jamhuri Day offer: KES 500 off with JAMHURI500 | `JAMHURI500` | `WHATSAPP_TEMPLATE_JAMHURI` |
+| `drip_christmas_offer` | Christmas offer: KES 300 off every order with XMAS300 | `XMAS300` | `WHATSAPP_TEMPLATE_CHRISTMAS` |
 
 `drip_jamhuri_offer` (Marketing, English), submitted to Meta on 11 Dec 2026:
 
 > Hi {{1}}, happy Jamhuri Day from Drip Emporium! 🇰🇪 Get KES 500 off your order with code JAMHURI500 until midnight on Monday 14 December. Shop at https://dripemporium.store or show the code in our shop. Reply STOP to opt out.
+
+`drip_christmas_offer` (Marketing, English), submitted to Meta on 15 Dec 2026 (template id 1717794173129103). A new template
+rather than an edit, because an approved template cannot be reworded without going back to review and losing its history:
+
+> Hi {{1}}, merry Christmas from Drip Emporium! 🎄 Get KES 300 off every order with code XMAS300 until the end of 31 December. Shop at https://dripemporium.store or show the code in our shop. Reply STOP to opt out.
+
+Until Meta approves it, a send fails with 132001 ("template name does not exist"), as the first Jamhuri batch did on 12 Dec:
+check its status in WhatsApp Manager before sending a batch.
 
 Offers follow the marketing rules wherever they are sent from: 08:00 to 20:00 Nairobi only, the shared daily cap
 (`WHATSAPP_DAILY_SEND_CAP`, default 200, counted across every template message sent that day), and only retail customers.

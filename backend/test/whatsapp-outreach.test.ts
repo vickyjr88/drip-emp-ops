@@ -121,9 +121,9 @@ test('status says which links are ready', async () => {
   const { service } = harness([], [], { community: { whatsappGroupUrl: 'https://chat.whatsapp.com/g' } });
   const status = await service.status();
   // The three fixed-text templates carry their own link or number, so they never wait on site content.
-  assert.deepEqual(status.kinds.map((k) => [k.kind, k.linkReady]), [['APP', true], ['GROUP', true], ['REVIEW', false], ['GOOGLE_REVIEW', true], ['SHOE_RANGE', true], ['LOCATION', true], ['JAMHURI', true]]);
+  assert.deepEqual(status.kinds.map((k) => [k.kind, k.linkReady]), [['APP', true], ['GROUP', true], ['REVIEW', false], ['GOOGLE_REVIEW', true], ['SHOE_RANGE', true], ['LOCATION', true], ['JAMHURI', true], ['CHRISTMAS', true]]);
   // An offer reports whether its voucher can be used (none in this fake database).
-  assert.deepEqual(status.offers, { JAMHURI: { code: 'JAMHURI500', endsAt: null, live: false } });
+  assert.deepEqual(status.offers, { JAMHURI: { code: 'JAMHURI500', endsAt: null, live: false }, CHRISTMAS: { code: 'XMAS300', endsAt: null, live: false } });
 });
 
 test('a fixed-text template is sent with no variables, needs no link, and is recorded and de-duplicated like the others', async () => {
