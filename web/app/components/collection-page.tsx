@@ -111,8 +111,9 @@ export function CollectionPage({ collection, all }: { collection: Collection; al
 
           <section className="lp-container de-grid-wrap" aria-label={`${collection.name} products`}>
             <div className="de-grid">
-              {collection.products.map((product) => (
-                <ProductCard key={product.id} product={product} />
+              {collection.products.map((product, index) => (
+                // The first row on a phone is loaded at once: one of them is the page's largest paint.
+                <ProductCard key={product.id} product={product} priority={index < 4} />
               ))}
             </div>
           </section>

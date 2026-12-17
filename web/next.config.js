@@ -81,6 +81,11 @@ function isLikelyUnreachableFromServer() {
 const nextConfig = {
   images: {
     domains: mediaImageHostname(),
+    // AVIF first (about a fifth smaller than WebP for photos), WebP for browsers without it; the browser's Accept header picks.
+    formats: ['image/avif', 'image/webp'],
+    // Uploaded media are stored under a new random name for every upload (media/<uuid>.<ext>), so a resized copy never goes stale: keep it
+    // a month instead of the default minute, in the optimizer's cache and in the Cache-Control it sends.
+    minimumCacheTTL: 60 * 60 * 24 * 30,
     // Skips next/image's own optimize-and-cache fetch in local dev (see
     // isLikelyUnreachableFromServer above) -- images still render, just
     // without resizing/format conversion, rather than 500ing. Production

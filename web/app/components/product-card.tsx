@@ -39,7 +39,8 @@ function sizeRange(sizes: string[]) {
   return low === high ? String(low) : `${low}–${high}`;
 }
 
-export function ProductCard({ product }: { product: ShopProduct }) {
+/** `priority` for cards in the first screenful: they are the page's largest paint, so they must not wait for lazy loading. */
+export function ProductCard({ product, priority = false }: { product: ShopProduct; priority?: boolean }) {
   const cart = useCart();
   const auth = useCustomerAuth();
   const [pickingSize, setPickingSize] = useState(false);
@@ -76,6 +77,7 @@ export function ProductCard({ product }: { product: ShopProduct }) {
             alt={product.name}
             fill
             sizes="(max-width: 640px) 50vw, (max-width: 1024px) 33vw, 240px"
+            priority={priority}
             style={{ objectFit: 'cover' }}
           />
         ) : (

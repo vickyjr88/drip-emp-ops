@@ -98,12 +98,18 @@ export type ShopProduct = {
 export type ShopCategory = { name: string; slug: string; productCount: number; isTopLevel: boolean };
 export type ShopStore = { code: string; name: string; location?: string | null };
 
+/** How long a server render may reuse an API answer, in seconds. */
+export type ServerCache = { revalidate: number };
+
 /** A failed fetch returns empty rather than throwing: a shop window that is
  *  missing a section still sells; one that shows an error page does not. */
-async function get<T>(path: string, fallback: T, token?: string | null): Promise<T> {
+async function get<T>(path: string, fallback: T, token?: string | null, cache?: ServerCache): Promise<T> {
   try {
+    // A server render may reuse a guest's (retail) response for `cache.revalidate` seconds. A signed-in shopper's prices depend on their tier,
+    // and the browser always wants the live answer, so both stay uncached.
+    const cacheable = cache && !token && typeof window === 'undefined';
     const response = await fetch(`${API}${path}`, {
-      cache: 'no-store',
+      ...(cacheable ? { next: { revalidate: cache.revalidate } } : { cache: 'no-store' as const }),
       ...(token ? { headers: { Authorization: `Bearer ${token}` } } : {}),
     });
     if (!response.ok) return fallback;
@@ -130,13 +136,16 @@ export function resolveShopCategory(rawCategory: string): string {
   return rawCategory === 'all' ? '' : rawCategory;
 }
 
-export function fetchProducts(query: Record<string, string | undefined> = {}, token?: string | null) {
+/** Listing pages may show a guest's product list up to a minute old; a product's own page is always live. */
+export const LISTING_CACHE: ServerCache = { revalidate: 60 };
+
+export function fetchProducts(query: Record<string, string | undefined> = {}, token?: string | null, cache?: ServerCache) {
   const params = new URLSearchParams();
   Object.entries(query).forEach(([key, value]) => {
     if (value) params.set(key, value);
   });
   const suffix = params.toString() ? `?${params.toString()}` : '';
-  return get<ShopProduct[]>(`/shop/products${suffix}`, [], token);
+  return get<ShopProduct[]>(`/shop/products${suffix}`, [], token, cache);
 }
 
 /**
@@ -151,12 +160,12 @@ export function fetchProduct(slug: string, token?: string | null) {
 }
 
 /** The "Featured" rail for the home, shop and product pages. */
-export function fetchFeaturedProducts(limit = 10, token?: string | null) {
-  return get<ShopProduct[]>(`/shop/products/featured?limit=${limit}`, [], token);
+export function fetchFeaturedProducts(limit = 10, token?: string | null, cache?: ServerCache) {
+  return get<ShopProduct[]>(`/shop/products/featured?limit=${limit}`, [], token, cache);
 }
 
-export const fetchCategories = () => get<ShopCategory[]>('/shop/categories', []);
-export const fetchFilters = () => get<{ brands: string[]; sizes: string[] }>('/shop/filters', { brands: [], sizes: [] });
+export const fetchCategories = (cache?: ServerCache) => get<ShopCategory[]>('/shop/categories', [], null, cache);
+export const fetchFilters = (cache?: ServerCache) => get<{ brands: string[]; sizes: string[] }>('/shop/filters', { brands: [], sizes: [] }, null, cache);
 export const fetchStores = () => get<ShopStore[]>('/shop/stores', []);
 
 export function formatKes(value: number) {

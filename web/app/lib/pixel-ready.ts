@@ -47,7 +47,7 @@ export class PixelQueue {
 }
 
 /** How long an event waits for its pixel, and how often it looks. Long enough for a slow phone's scripts, short enough that nothing lingers. */
-export const PIXEL_WAIT_MS = 10_000;
+export const PIXEL_WAIT_MS = 30_000;
 export const PIXEL_POLL_MS = 50;
 
 const queue = new PixelQueue();

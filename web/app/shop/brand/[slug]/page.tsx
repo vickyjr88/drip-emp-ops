@@ -2,14 +2,14 @@ import type { Metadata } from 'next';
 import { notFound, permanentRedirect } from 'next/navigation';
 import { CollectionPage, collectionMetadata } from '../../../components/collection-page';
 import { buildCollections } from '../../../lib/collections';
-import { fetchProducts } from '../../../lib/shop';
+import { LISTING_CACHE, fetchProducts } from '../../../lib/shop';
 import { fetchWatchBrands, watchBrandPath } from '../../../lib/watches';
 
 // Built from the live catalogue on every request, so prices, sizes and stock counts in the copy are always current.
 export const dynamic = 'force-dynamic';
 
 async function load(slug: string) {
-  const all = buildCollections(await fetchProducts());
+  const all = buildCollections(await fetchProducts({}, null, LISTING_CACHE));
   return { all, collection: all.find((c) => c.kind === 'brand' && c.slug === slug) };
 }
 

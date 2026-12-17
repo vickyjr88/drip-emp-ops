@@ -15,7 +15,6 @@ import Script from 'next/script';
 import { Suspense, useEffect } from 'react';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { GoogleAnalytics } from '@next/third-parties/google';
-import posthog from 'posthog-js';
 import { productSlugOfPath, recordEvent } from '../lib/first-party';
 import { recordCallTap, telLinkOf } from '../lib/contact-taps';
 
@@ -31,6 +30,49 @@ const TIKTOK_PIXEL_ID = process.env.NEXT_PUBLIC_TIKTOK_PIXEL_ID;
 let posthogInitialized = false;
 
 /**
+ * PostHog is loaded when the browser is idle after the page has loaded, as its own chunk, instead of being bundled into every page's
+ * JavaScript and started during hydration: on a slow phone it competed with the product photo and with the first tap.
+ * Pageviews captured before it arrives wait in `pending`.
+ */
+type PostHog = typeof import('posthog-js').default;
+let posthogClient: PostHog | null = null;
+let posthogLoading = false;
+const pending: Array<(client: PostHog) => void> = [];
+
+function whenIdle(callback: () => void) {
+  const start = () => {
+    if (typeof window.requestIdleCallback === 'function') window.requestIdleCallback(callback, { timeout: 4000 });
+    else window.setTimeout(callback, 1500);
+  };
+  if (document.readyState === 'complete') start();
+  else window.addEventListener('load', start, { once: true });
+}
+
+function withPostHog(use: (client: PostHog) => void) {
+  if (posthogClient) { use(posthogClient); return; }
+  pending.push(use);
+  if (posthogLoading) return;
+  posthogLoading = true;
+  whenIdle(() => {
+    void import('posthog-js').then(({ default: client }) => {
+      if (!posthogInitialized) {
+        client.init('phc_mTTWZ55V0kJD3NO7ZeeS1qSyV65VnPEFSC2hF9x0vKI', {
+          api_host: 'https://us.i.posthog.com',
+          defaults: '2026-05-30',
+          // init() itself would otherwise fire a pageview for the URL current
+          // at load time, which is redundant with the explicit capture below
+          // that runs for every pathname, including the first.
+          capture_pageview: false,
+        });
+        posthogInitialized = true;
+      }
+      posthogClient = client;
+      pending.splice(0).forEach((fn) => fn(client));
+    }).catch(() => { posthogLoading = false; });
+  });
+}
+
+/**
  * Route changes in the App Router are client-side navigations, not full page
  * loads, so PostHog's own autocapture -- which listens for a browser
  * navigation event -- never fires again after the first page. Each pathname
@@ -41,20 +83,9 @@ function PostHogPageview() {
   const searchParams = useSearchParams();
 
   useEffect(() => {
-    if (!posthogInitialized) {
-      posthog.init('phc_mTTWZ55V0kJD3NO7ZeeS1qSyV65VnPEFSC2hF9x0vKI', {
-        api_host: 'https://us.i.posthog.com',
-        defaults: '2026-05-30',
-        // init() itself would otherwise fire a pageview for the URL current
-        // at load time, which is redundant with the explicit capture below
-        // that runs for every pathname, including the first.
-        capture_pageview: false,
-      });
-      posthogInitialized = true;
-    }
-
     const search = searchParams.toString();
-    posthog.capture('$pageview', { $current_url: search ? `${pathname}?${search}` : pathname });
+    const url = search ? `${pathname}?${search}` : pathname;
+    withPostHog((client) => client.capture('$pageview', { $current_url: url }));
   }, [pathname, searchParams]);
 
   return null;
@@ -140,6 +171,13 @@ function FirstPartyTracker() {
   return null;
 }
 
+/**
+ * Loading order, slowest-to-matter last:
+ * - GA and the Meta Pixel load after hydration (afterInteractive). They are how sessions and paid-social landings are counted, and most
+ *   visits come from Meta ads; loading them only after the page's load event would drop the visitors who leave before it.
+ * - The X and TikTok pixels load once the page has loaded (lazyOnload). Their events wait for them (pixel-ready.ts).
+ * - PostHog loads when the browser is idle after load, as its own chunk (withPostHog).
+ */
 export function StorefrontAnalytics() {
   const pathname = usePathname();
   if (pathname?.startsWith('/portal')) return null;
@@ -180,7 +218,7 @@ export function StorefrontAnalytics() {
       ) : null}
       {X_PIXEL_ID ? (
         <>
-          <Script id="x-pixel-base" strategy="afterInteractive">
+          <Script id="x-pixel-base" strategy="lazyOnload">
             {`
               !function(e,t,n,s,u,a){e.twq||(s=e.twq=function(){s.exe?s.exe.apply(s,arguments):s.queue.push(arguments);
               },s.version='1.1',s.queue=[],u=t.createElement(n),u.async=!0,u.src='https://static.ads-twitter.com/uwt.js',
@@ -195,7 +233,7 @@ export function StorefrontAnalytics() {
       ) : null}
       {TIKTOK_PIXEL_ID ? (
         <>
-          <Script id="tiktok-pixel-base" strategy="afterInteractive">
+          <Script id="tiktok-pixel-base" strategy="lazyOnload">
             {`
               !function (w, d, t) {
                 w.TiktokAnalyticsObject=t;var ttq=w[t]=w[t]||[];ttq.methods=["page","track","identify","instances","debug","on","off","once","ready","alias","group","enableCookie","disableCookie","holdConsent","revokeConsent","grantConsent"],ttq.setAndDefer=function(t,e){t[e]=function(){t.push([e].concat(Array.prototype.slice.call(arguments,0)))}};for(var i=0;i<ttq.methods.length;i++)ttq.setAndDefer(ttq,ttq.methods[i]);ttq.instance=function(t){for(

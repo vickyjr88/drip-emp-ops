@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { notFound, permanentRedirect } from 'next/navigation';
 import { Suspense } from 'react';
 import { JsonLd, SITE_NAME, absoluteUrl } from '../../../lib/site';
-import { fetchCategories, fetchFilters, fetchProducts } from '../../../lib/shop';
+import { LISTING_CACHE, fetchCategories, fetchFilters, fetchProducts } from '../../../lib/shop';
 import { brandPreviewImage, sharePreviewUrl } from '../../../lib/preview-image';
 import { ShopClient } from '../../shop-client';
 import { RELATED_CATEGORIES, categoryDescription, categoryWords } from '../../../lib/category-seo';
@@ -47,12 +47,12 @@ const DEFAULT_CATEGORY_COPY = (name: string) =>
  * link, a share, or a search result to land a shopper on one category.
  */
 export async function generateMetadata({ params }: { params: { slug: string } }): Promise<Metadata> {
-  const categories = await fetchCategories();
+  const categories = await fetchCategories(LISTING_CACHE);
   const category = categories.find((item) => item.slug === params.slug);
   if (!category) return { title: 'Category not found', robots: { index: false, follow: true } };
 
   const shareImage = await brandPreviewImage();
-  const products = await fetchProducts({ category: category.slug });
+  const products = await fetchProducts({ category: category.slug }, null, LISTING_CACHE);
   const description = categoryDescription(category.slug, category.name, products);
   const title = categoryWords(category.slug, category.name).title;
 
@@ -77,15 +77,15 @@ export async function generateMetadata({ params }: { params: { slug: string } })
 export default async function ShopCategoryPage({ params }: { params: { slug: string } }) {
   // Watches are their own section now.
   if (params.slug === 'watches') permanentRedirect('/watches');
-  const categories = await fetchCategories();
+  const categories = await fetchCategories(LISTING_CACHE);
   const category = categories.find((item) => item.slug === params.slug);
   if (!category) notFound();
 
   // No customer token here, matching /shop's own server render -- ShopClient
   // re-fetches client-side once auth resolves, same as the plain shop page.
   const [initialProducts, initialFilters] = await Promise.all([
-    fetchProducts({ category: category.slug }),
-    fetchFilters(),
+    fetchProducts({ category: category.slug }, null, LISTING_CACHE),
+    fetchFilters(LISTING_CACHE),
   ]);
 
   return (
