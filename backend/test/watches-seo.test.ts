@@ -49,9 +49,12 @@ test('structured data: product, list, FAQ and breadcrumb', () => {
   const product = watchProductSchema(watch(), abs) as any;
   assert.equal(product.category, 'Watches');
   assert.equal(product.brand.name, 'Bagolee');
-  assert.equal(product.offers.priceCurrency, 'KES');
-  assert.equal(product.offers.availability, 'https://schema.org/InStock');
-  assert.equal((watchProductSchema(watch({ anyInStock: false }), abs) as any).offers.availability, 'https://schema.org/PreOrder');
+  assert.equal(product.offers[0]['@type'], 'Offer');
+  assert.equal(product.offers[0].priceCurrency, 'KES');
+  assert.equal(product.offers[0].price, 4500);
+  assert.equal(product.offers[0].availability, 'https://schema.org/InStock');
+  const offShelf = watch({ anyInStock: false, variants: [{ id: 'v1', sku: 'BAG-1', name: 'Standard', size: null, priceKes: 4500, inStock: false, canOrder: true }] });
+  assert.equal((watchProductSchema(offShelf, abs) as any).offers[0].availability, 'https://schema.org/PreOrder');
   assert.equal(JSON.stringify(product).toLowerCase().includes('size'), false, 'no size in the product data');
   const list = watchListSchema([watch()], abs, 'Watches');
   assert.equal(list.itemListElement[0].url, abs('/watches/bagolee-chronograph-black'));

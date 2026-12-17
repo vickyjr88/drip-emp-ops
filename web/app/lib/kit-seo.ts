@@ -9,6 +9,7 @@
 
 import type { KitClub, KitConfig, KitProduct, League } from './kits';
 import { EDITION_LABELS, clubPath, kitPath, leagueByKey, leaguePath } from './kits';
+import { productOffers, productRating } from './product-schema';
 
 const SITE_NAME = 'Drip Emporium';
 const kes = (value: number) => (Number.isFinite(value) && value > 0 ? `KSh ${Math.round(value).toLocaleString('en-KE')}` : '');
@@ -291,17 +292,8 @@ export function kitProductSchema(product: KitProduct, absolute: (path: string) =
     image: product.imageUrls.length ? product.imageUrls : [absolute(`/kits/image/${product.slug}`)],
     ...(product.description ? { description: product.description } : {}),
     ...(product.kit.club ? { about: { '@type': 'SportsTeam', name: product.kit.club.name, sport: 'Football' } } : {}),
-    offers: {
-      '@type': 'AggregateOffer',
-      priceCurrency: 'KES',
-      lowPrice: product.priceFrom,
-      highPrice: product.priceTo,
-      offerCount: product.variants.length,
-      availability: product.anyInStock ? 'https://schema.org/InStock' : 'https://schema.org/PreOrder',
-      url,
-      itemCondition: 'https://schema.org/NewCondition',
-      seller: { '@id': `${absolute('/')}#organization` },
-    },
+    ...productRating(product.reviews),
+    offers: productOffers(product.variants, url, `${absolute('/')}#organization`, 'PreOrder'),
   };
 }
 

@@ -7,6 +7,7 @@
 import type { WatchBrand, WatchProduct } from './watches';
 import { watchPath } from './watches';
 import type { FaqItem } from './kit-seo';
+import { productOffers, productRating } from './product-schema';
 
 const kes = (value: number) => (Number.isFinite(value) && value > 0 ? `KSh ${Math.round(value).toLocaleString('en-KE')}` : '');
 const fromPrice = (watches: Array<{ priceFrom: number }>) => {
@@ -95,17 +96,8 @@ export function watchProductSchema(watch: WatchProduct, absolute: (path: string)
     ...(watch.brand ? { brand: { '@type': 'Brand', name: watch.brand } } : {}),
     ...(watch.imageUrls.length ? { image: watch.imageUrls } : {}),
     ...(watch.description ? { description: watch.description } : {}),
-    offers: {
-      '@type': 'AggregateOffer',
-      priceCurrency: 'KES',
-      lowPrice: watch.priceFrom,
-      highPrice: watch.priceTo,
-      offerCount: watch.variants.length,
-      availability: watch.anyInStock ? 'https://schema.org/InStock' : 'https://schema.org/PreOrder',
-      url,
-      itemCondition: 'https://schema.org/NewCondition',
-      seller: { '@id': `${absolute('/')}#organization` },
-    },
+    ...productRating(watch.reviews),
+    offers: productOffers(watch.variants, url, `${absolute('/')}#organization`, 'PreOrder'),
   };
 }
 

@@ -116,11 +116,15 @@ test('structured data: FAQ, breadcrumb, list, product and the design center appl
   const list = itemListSchema([kit()], abs, 'Kits');
   assert.equal(list.itemListElement[0].url, abs(kitPath('manchester-united-home-jersey-2025-26-fan-version')));
   const product = kitProductSchema(kit(), abs) as any;
-  assert.equal(product.offers.availability, 'https://schema.org/PreOrder', 'a made-to-order shirt is not claimed to be in stock');
-  assert.equal(product.offers.priceCurrency, 'KES');
+  assert.equal(product.offers[0]['@type'], 'Offer', 'one priced offer per size, as merchant listings require');
+  assert.equal(product.offers[0].availability, 'https://schema.org/PreOrder', 'a made-to-order shirt is not claimed to be in stock');
+  assert.equal(product.offers[0].priceCurrency, 'KES');
+  assert.equal(product.offers[0].price, 3500);
+  assert.equal(product.offers[0].sku, 'MUN-M');
   assert.equal(product.about.name, 'Manchester United');
   assert.deepEqual(product.image, [abs('/kits/image/manchester-united-home-jersey-2025-26-fan-version')], 'a kit with no photo still has an image');
-  assert.equal(kitProductSchema(kit({ anyInStock: true }), abs).offers.availability, 'https://schema.org/InStock');
+  const onShelf = kit({ anyInStock: true, variants: [{ id: 'v1', sku: 'MUN-M', name: 'M', size: 'M', priceKes: 3500, inStock: true, canOrder: true }] });
+  assert.equal((kitProductSchema(onShelf, abs) as any).offers[0].availability, 'https://schema.org/InStock');
   assert.equal((designApplicationSchema(abs) as any)['@type'], 'WebApplication');
   assert.equal((designHowTo(abs) as any).step.length, 4);
 });
