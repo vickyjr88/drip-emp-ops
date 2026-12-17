@@ -175,3 +175,16 @@ the count is blank.
 - No `AggregateRating` markup is added on purpose: Google does not show review stars for a business's reviews of itself.
 - For the link, a direct "write a review" link works best (Google Business Profile > Get more reviews). The `share.google` profile link opens the
   business panel, where "Write a review" is one tap away.
+
+## One host, one hop
+
+`https://dripemporium.store` is the only host. Every other address reaches its final page in a single 301, decided in one place:
+`web/middleware.ts` with the map in `web/app/lib/legacy-redirects.ts` (tested against every URL in the old OpenCart sitemap by
+`backend/test/legacy-redirects.test.ts`).
+
+- **www.dripemporium.store** (GariMe, aaPanel) and **old.dripemporium.store** (idw-vps, the retired OpenCart store) are proxied to the
+  storefront with an `X-Legacy-Host` header rather than redirected by nginx, because only the app knows the final address: an old
+  OpenCart URL's new page, or a watch's move from `/shop/<slug>` to `/watches/<slug>`. The nginx configs are in `deploy/nginx/`.
+- On the main host, old `/en-gb/...` and `?route=` paths, and `/shop?category=x` (to `/shop/category/x`, query dropped), are 301s.
+- The sitemap lists only final URLs (all 290 answered 200 on 2026-12-17).
+- msa.dripemporium.store (the Mombasa shop) and spacelink.dripemporium.store (a different shop) are separate sites and are not redirected.
