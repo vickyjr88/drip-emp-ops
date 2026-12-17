@@ -55,7 +55,8 @@
     "test:pixel-ready": "node --require ts-node/register/transpile-only --test test/pixel-ready.test.ts",
     "test:bi": "node --require ts-node/register/transpile-only --test test/bi-metrics.test.ts",
     "test:ga4": "node --require ts-node/register/transpile-only --test test/ga4-purchase.test.ts",
-    "test:product-schema": "node --require ts-node/register/transpile-only --test test/product-schema.test.ts"
+    "test:product-schema": "node --require ts-node/register/transpile-only --test test/product-schema.test.ts",
+    "test:legacy-redirects": "node --require ts-node/register/transpile-only --test test/legacy-redirects.test.ts"
   },
   "dependencies": {
     "@nestjs/bullmq": "^11.0.5",
