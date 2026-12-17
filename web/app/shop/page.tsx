@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { Suspense } from 'react';
 import { seoMetadata } from '../lib/page-metadata';
-import { fetchCategories, fetchFilters, fetchProducts, resolveShopCategory } from '../lib/shop';
+import { LISTING_CACHE, fetchCategories, fetchFilters, fetchProducts, resolveShopCategory } from '../lib/shop';
 import { ShopClient } from './shop-client';
 
 // Any of these in the URL means a filtered or searched view of the same catalogue, not a page of its own.
@@ -54,9 +54,9 @@ export default async function ShopPage({
   // the signed-in customer's tier, the same way the product detail page
   // already does its own retail-to-reseller price update after load.
   const [initialProducts, initialCategories, initialFilters] = await Promise.all([
-    fetchProducts(query),
-    fetchCategories(),
-    fetchFilters(),
+    fetchProducts(query, null, LISTING_CACHE),
+    fetchCategories(LISTING_CACHE),
+    fetchFilters(LISTING_CACHE),
   ]);
 
   // useSearchParams needs a Suspense boundary or the route fails to prerender.

@@ -42,25 +42,41 @@ const TRUST_ICONS = [
 ];
 const FALLBACK_TRUST_ICON = <path key="check" d="m9 16.2-3.5-3.6L4 14.1l5 5 11-11-1.5-1.5Z" />;
 
-export default function HomeClient() {
+export default function HomeClient({
+  initialContent = null,
+  initialFeatured = [],
+  initialCategories = [],
+}: {
+  initialContent?: PageContentDocument | null;
+  initialFeatured?: ShopProduct[];
+  initialCategories?: ShopCategory[];
+}) {
   const router = useRouter();
   const enquiry = useEnquiryContact();
   const auth = useCustomerAuth();
 
-  const [content, setContent] = useState<PageContentDocument | null>(null);
-  const [featured, setFeatured] = useState<ShopProduct[]>([]);
-  const [categories, setCategories] = useState<ShopCategory[]>([]);
+  // Server-rendered (page.tsx). The browser fetches again only what the server could not know: a signed-in reseller's prices, and anything
+  // the server's fetch missed.
+  const [content, setContent] = useState<PageContentDocument | null>(initialContent);
+  const [featured, setFeatured] = useState<ShopProduct[]>(initialFeatured);
+  const [categories, setCategories] = useState<ShopCategory[]>(initialCategories);
   const [search, setSearch] = useState('');
 
   useEffect(() => {
     let cancelled = false;
-    void fetchPageContent('home').then((doc) => { if (!cancelled) setContent(doc); });
-    void fetchFeaturedProducts(10, auth.token).then((rows) => { if (!cancelled) setFeatured(rows); });
-    void fetchCategories().then((rows) => { if (!cancelled) setCategories(rows); });
+    if (!initialContent) void fetchPageContent('home').then((doc) => { if (!cancelled) setContent(doc); });
+    if (!initialCategories.length) void fetchCategories().then((rows) => { if (!cancelled) setCategories(rows); });
     return () => { cancelled = true; };
-    // auth.token so signing in/out while the home page is open re-fetches
-    // the featured rail with the new tier's pricing.
-  }, [auth.token]);
+  }, [initialContent, initialCategories.length]);
+
+  useEffect(() => {
+    // auth.token so signing in/out while the home page is open re-fetches the featured rail with the new tier's pricing. A guest sees the
+    // server's retail rail as it is.
+    if (!auth.token && initialFeatured.length) return;
+    let cancelled = false;
+    void fetchFeaturedProducts(10, auth.token).then((rows) => { if (!cancelled) setFeatured(rows); });
+    return () => { cancelled = true; };
+  }, [auth.token, initialFeatured.length]);
 
   const heroHeading = contentValue(content, 'hero.heading', 'Quality Affordable\nShoes, Sneakers & Streetwear');
   const heroSubheading = contentValue(
@@ -126,11 +142,13 @@ export default function HomeClient() {
     <EliteLayout active="search">
       <main className="lp-main-content de-home">
         <section className="lp-hero" id="search">
-          <div
-            className="lp-hero-image"
-            aria-hidden="true"
-            style={heroBackground ? { backgroundImage: `url(${heroBackground})` } : undefined}
-          />
+          {/* The photo is an <Image>, not a CSS background: it is the page's largest paint, so it is preloaded (priority), resized to the
+              screen and sent as AVIF or WebP. The CMS upload was a 2.1 MB PNG sent as is to every phone. */}
+          <div className="lp-hero-image" aria-hidden="true">
+            {heroBackground ? (
+              <Image src={heroBackground} alt="" fill priority quality={70} sizes="100vw" style={{ objectFit: 'cover' }} />
+            ) : null}
+          </div>
           <div className="lp-hero-overlay" aria-hidden="true" />
           <div className="lp-container lp-hero-content">
             <h1>

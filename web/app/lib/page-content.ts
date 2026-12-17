@@ -19,9 +19,13 @@ const API_BASE_URL = typeof window === 'undefined' ? SERVER_API_BASE_URL : BROWS
 
 export type PageContentDocument = Record<string, any>;
 
-export async function fetchPageContent(slug: string): Promise<PageContentDocument | null> {
+/** `cache.revalidate` (seconds) lets a server render reuse the copy for that long; the browser always fetches it fresh. */
+export async function fetchPageContent(slug: string, cache?: { revalidate: number }): Promise<PageContentDocument | null> {
   try {
-    const response = await fetch(`${API_BASE_URL}/public/page-content/${slug}`, { cache: 'no-store' });
+    const response = await fetch(
+      `${API_BASE_URL}/public/page-content/${slug}`,
+      cache && typeof window === 'undefined' ? { next: { revalidate: cache.revalidate } } : { cache: 'no-store' },
+    );
     if (!response.ok) {
       return null;
     }

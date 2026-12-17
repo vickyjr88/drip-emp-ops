@@ -175,3 +175,19 @@ the count is blank.
 - No `AggregateRating` markup is added on purpose: Google does not show review stars for a business's reviews of itself.
 - For the link, a direct "write a review" link works best (Google Business Profile > Get more reviews). The `share.google` profile link opens the
   business panel, where "Write a review" is one tap away.
+
+## Mobile speed (Largest Contentful Paint)
+
+Measured 2026-12-17 on a throttled phone (Pixel 7, slow 4G, 4x CPU): home 19 s, /shop 7.3 s, a product 3.6 s. After the changes below,
+on the same profile: 3.1 s, 2.4 s, 3.1 s.
+
+- **Home is server-rendered** (`app/page.tsx` fetches the CMS copy, featured rail and categories, cached a minute) and the hero photo is a
+  `next/image` with `priority`: it used to be a CSS background chosen after the scripts ran, and the CMS upload is a 2.1 MB PNG. It now
+  arrives preloaded, sized to the screen, as a ~40 KB AVIF.
+- **Images:** `next.config.js` serves AVIF, then WebP, and keeps resized copies 30 days (uploads get a new name each time). Shop, category,
+  brand and model grids load their first four cards with priority; the rest stay lazy.
+- **Listing pages** reuse a guest's product list for 60 s (`LISTING_CACHE` in `lib/shop.ts`); a product's own page is always live.
+- **Third-party scripts:** GA and the Meta Pixel load after hydration (sessions and paid-social landings are counted by them); the X and
+  TikTok pixels after the load event; PostHog when the browser is idle, as its own chunk. Events wait up to 30 s for a late pixel.
+- **nginx:** `deploy/nginx/dripemporium.store.static-assets.conf` stops the proxy config overriding Next's caching of `/_next/static`
+  (now a year, was 4 hours) and `/_next/image` (was no-cache).

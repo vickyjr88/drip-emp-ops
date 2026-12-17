@@ -25,6 +25,9 @@ import {
   ShopCategory, ShopProduct, fetchCategories, fetchFilters, fetchProducts, resolveShopCategory,
 } from '../lib/shop';
 
+/** Cards in the first screenful on a phone (two columns, two rows): loaded at once, since one of them is the page's largest paint. */
+const FIRST_SCREEN = 4;
+
 /** The label beside this shrinks to icon-only below ~400px -- see .de-search
  *  button in globals.css -- so the button still reads as "search" once its
  *  text is hidden rather than becoming a plain black square. */
@@ -364,22 +367,22 @@ export function ShopClient({
           ) : null}
 
           {groupedProducts ? (
-            groupedProducts.map((group) => (
+            groupedProducts.map((group, groupIndex) => (
               <div key={group.slug} className="de-grid-section">
                 <h2 className="de-grid-section-title">
                   {group.name} <span>({group.items.length})</span>
                 </h2>
                 <div className="de-grid">
-                  {group.items.map((product) => (
-                    <ProductCard key={product.id} product={product} />
+                  {group.items.map((product, index) => (
+                    <ProductCard key={product.id} product={product} priority={groupIndex === 0 && index < FIRST_SCREEN} />
                   ))}
                 </div>
               </div>
             ))
           ) : (
             <div className="de-grid">
-              {products.map((product) => (
-                <ProductCard key={product.id} product={product} />
+              {products.map((product, index) => (
+                <ProductCard key={product.id} product={product} priority={index < FIRST_SCREEN} />
               ))}
             </div>
           )}
