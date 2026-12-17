@@ -4,6 +4,7 @@ import { JsonLd, SITE_NAME, absoluteUrl, productFaqSchema } from '../../lib/site
 import { fetchProduct, formatKes, priceLabel } from '../../lib/shop';
 import { fetchWatch, watchPath } from '../../lib/watches';
 import { sharePreviewUrl } from '../../lib/preview-image';
+import { productOffers, productRating } from '../../lib/product-schema';
 import { ProductClient } from './product-client';
 
 // Rendered per request so price and stock are never stale on the page a
@@ -85,32 +86,9 @@ export default async function ProductPage({ params }: { params: { slug: string }
           ...(product.imageUrls.length ? { image: product.imageUrls } : {}),
           ...(product.description ? { description: product.description } : {}),
           // Reviews are told to search engines only once there are enough to show on the page: a rating they cannot see on the page is not allowed.
-          ...(product.reviews?.visible && product.reviews.average !== null
-            ? {
-                aggregateRating: { '@type': 'AggregateRating', ratingValue: product.reviews.average, reviewCount: product.reviews.count, bestRating: 5, worstRating: 1 },
-                review: product.reviews.items.slice(0, 5).map((r) => ({
-                  '@type': 'Review',
-                  author: { '@type': 'Person', name: r.displayName },
-                  datePublished: r.createdAt.slice(0, 10),
-                  reviewRating: { '@type': 'Rating', ratingValue: r.rating, bestRating: 5, worstRating: 1 },
-                  ...(r.title ? { name: r.title } : {}),
-                  reviewBody: r.body,
-                })),
-              }
-            : {}),
-          offers: {
-            '@type': 'AggregateOffer',
-            priceCurrency: 'KES',
-            lowPrice: product.priceFrom,
-            highPrice: product.priceTo,
-            offerCount: product.variants.length,
-            availability: product.anyInStock
-              ? 'https://schema.org/InStock'
-              : 'https://schema.org/OutOfStock',
-            url: absoluteUrl(`/shop/${product.slug}`),
-            itemCondition: 'https://schema.org/NewCondition',
-            seller: { '@id': `${absoluteUrl('/')}#organization` },
-          },
+          ...productRating(product.reviews),
+          // One offer per size, each with its own price and stock, so search can show the price and whether a size is on the shelf.
+          offers: productOffers(product.variants, absoluteUrl(`/shop/${product.slug}`), `${absoluteUrl('/')}#organization`),
         }}
       />
       {/* Delivery, visiting the shop, authenticity and sizing -- the same
