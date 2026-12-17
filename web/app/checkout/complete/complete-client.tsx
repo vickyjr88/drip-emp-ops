@@ -18,6 +18,7 @@ import { useEnquiryContact } from '../../lib/use-enquiry-contact';
 import { trackPurchase as trackMetaPurchase } from '../../lib/meta-pixel';
 import { trackPurchase as trackXPurchase } from '../../lib/x-pixel';
 import { trackPurchase as trackTikTokPurchase } from '../../lib/tiktok-pixel';
+import { trackGa4Purchase } from '../../lib/ga';
 
 const API = (process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:3100').replace(/\/$/, '');
 
@@ -94,6 +95,7 @@ export function CompleteClient() {
       value: order.amountPaid,
       orderNumber: order.orderNumber,
     });
+    trackGa4Purchase(order);
     window.sessionStorage.setItem(dedupeKey, '1');
   }, [order, state]);
 
