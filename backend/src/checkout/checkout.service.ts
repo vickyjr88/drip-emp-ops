@@ -9,6 +9,7 @@ import { OwnerNotificationService } from '../email-log/owner-notification.servic
 import { CommissionService } from '../commission/commission.service';
 import { CampaignService } from '../campaign/campaign.service';
 import { XConversionService } from '../x-conversion/x-conversion.service';
+import { Ga4ConversionService } from '../ga4-conversion/ga4-conversion.service';
 import { TikTokConversionService } from '../tiktok-conversion/tiktok-conversion.service';
 import { MauticService } from '../mautic/mautic.service';
 import { KitsService } from '../kits/kits.service';
@@ -74,6 +75,7 @@ export class CheckoutService {
     private readonly mautic: MauticService,
     private readonly kits: KitsService,
     @Optional() private readonly alerts?: AlertsService,
+    @Optional() private readonly ga4?: Ga4ConversionService,
   ) {}
 
   /**
@@ -401,6 +403,7 @@ export class CheckoutService {
           referredByCustomerId,
           attributedCampaignId,
           sessionId: dto.sessionId ?? null,
+          gaClientId: dto.gaClientId ?? null,
           channel: 'WEBSITE',
           priceTier: tier,
           customerName: `${customer.firstName} ${customer.lastName}`.trim(),
@@ -648,6 +651,9 @@ export class CheckoutService {
         email: updated.customerEmail,
         phone: updated.customerPhone,
       });
+      // GA4 too: the browser sends `purchase` only from the confirmation page, which a shopper who closes the tab never sees.
+      // Same transaction_id and client id as the browser's, so GA keeps one when both arrive.
+      void this.sendGa4Purchase(updated.id);
       void this.tiktokConversion.trackPurchase({
         orderNumber: updated.orderNumber,
         email: updated.customerEmail,
@@ -667,6 +673,27 @@ export class CheckoutService {
     }
 
     return { orderNumber: updated.orderNumber, status: updated.status, paid: true };
+  }
+
+  /** The paid order, with its lines, as a GA4 purchase. Never throws: a payment does not wait on Google. */
+  private async sendGa4Purchase(orderId: string) {
+    if (!this.ga4?.configured) return;
+    try {
+      const order = await this.prisma.order.findUnique({
+        where: { id: orderId },
+        include: { lines: { include: { variant: { select: { sku: true } } } } },
+      });
+      if (!order) return;
+      await this.ga4.trackPurchase({
+        orderNumber: order.orderNumber,
+        amountPaid: Number(order.amountPaid),
+        voucherCode: order.voucherCode,
+        gaClientId: order.gaClientId,
+        lines: order.lines.map((line) => ({ sku: line.variant.sku, description: line.description, quantity: line.quantity, lineTotal: Number(line.lineTotal) })),
+      });
+    } catch (error) {
+      this.logger.warn(`GA4 purchase for order ${orderId} not sent: ${(error as Error).message}`);
+    }
   }
 
   /** What the confirmation page shows. Safe to expose: no pricing internals. */

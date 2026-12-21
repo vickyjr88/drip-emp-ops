@@ -9,6 +9,7 @@ import { CommissionModule } from '../commission/commission.module';
 import { CampaignModule } from '../campaign/campaign.module';
 import { XConversionModule } from '../x-conversion/x-conversion.module';
 import { TikTokConversionModule } from '../tiktok-conversion/tiktok-conversion.module';
+import { Ga4ConversionModule } from '../ga4-conversion/ga4-conversion.module';
 import { MauticModule } from '../mautic/mautic.module';
 import { KitsModule } from '../kits/kits.module';
 import { CheckoutService } from './checkout.service';
@@ -28,6 +29,7 @@ import { CheckoutController } from './checkout.controller';
     CampaignModule,
     XConversionModule,
     TikTokConversionModule,
+    Ga4ConversionModule,
     MauticModule,
     KitsModule,
   ],

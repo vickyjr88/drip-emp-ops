@@ -138,6 +138,10 @@ x-backend-environment: &backend-environment
   X_PIXEL_TOKEN: ${X_PIXEL_TOKEN:-}
   TIKTOK_PIXEL_ID: ${TIKTOK_PIXEL_ID:-}
   TIKTOK_ACCESS_TOKEN: ${TIKTOK_ACCESS_TOKEN:-}
+  # GA4 purchases from the server (Measurement Protocol). The ID defaults to the website tag's; the secret is normally typed in
+  # Portal > Settings > Google Analytics instead of here.
+  GA4_MEASUREMENT_ID: ${GA4_MEASUREMENT_ID:-${NEXT_PUBLIC_GA_MEASUREMENT_ID:-}}
+  GA4_API_SECRET: ${GA4_API_SECRET:-}
   MAUTIC_BASE_URL: ${MAUTIC_BASE_URL:-}
   MAUTIC_CLIENT_ID: ${MAUTIC_CLIENT_ID:-}
   MAUTIC_CLIENT_SECRET: ${MAUTIC_CLIENT_SECRET:-}

@@ -66,9 +66,10 @@ test('the ids and checks: a pasted token in an id box is refused, a multi-line p
   assert.equal(invalidCredential(findCredentialField('X_API_KEY')!, 'abc123'), null);
 });
 
-test('the groups: the five platforms and ad tracking, each with its fields; only the ones that can be checked offer a check', () => {
-  assert.deepEqual(CREDENTIAL_GROUPS.map((g) => g.id), ['facebook', 'instagram', 'threads', 'x', 'tiktok', 'ads']);
+test('the groups: the five platforms, ad tracking and Google Analytics, each with its fields; only the ones that can be checked offer a check', () => {
+  assert.deepEqual(CREDENTIAL_GROUPS.map((g) => g.id), ['facebook', 'instagram', 'threads', 'x', 'tiktok', 'ads', 'google-analytics']);
   assert.equal(CREDENTIAL_GROUPS.find((g) => g.id === 'ads')!.testable, false);
+  assert.equal(CREDENTIAL_GROUPS.find((g) => g.id === 'google-analytics')!.testable, false);
 });
 
 // --- the connection checks (a fake platform) ---------------------------------------------------------------------------------

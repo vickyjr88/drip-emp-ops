@@ -100,6 +100,12 @@ export class CheckoutDto {
   @IsString()
   @Matches(/^[A-Za-z0-9]{12,40}$/)
   sessionId?: string;
+
+  @ApiPropertyOptional({ description: "The shopper's Google Analytics client id, from the _ga cookie (\"123456789.1700000000\"). The server's GA4 purchase is sent under it." })
+  @IsOptional()
+  @IsString()
+  @Matches(/^\d{1,20}\.\d{1,20}$/)
+  gaClientId?: string;
 }
 
 export class CustomerSignupDto {

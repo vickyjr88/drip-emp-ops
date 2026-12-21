@@ -1650,6 +1650,9 @@ model Order {
   channel              String             @default("IN_STORE")
   /// The shopper's browsing session (see StorefrontEvent), so a website order can be traced to the visit that produced it.
   sessionId            String?
+  /// The shopper's Google Analytics client id (the _ga cookie, "123.456") at checkout. The server's GA4 purchase for this order is sent
+  /// under it, so GA counts the browser's and the server's purchase as one visitor's and keeps one. Null when GA was blocked or off.
+  gaClientId String?
   /// Which price list this order was written against. A walk-in is RETAIL;
   /// a shop buying outright is RESELLER or WHOLESALE.
   priceTier            PriceTier          @default(RETAIL)

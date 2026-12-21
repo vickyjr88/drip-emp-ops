@@ -15,7 +15,7 @@ export type CredentialField = {
 };
 
 export type CredentialGroup = {
-  id: 'facebook' | 'instagram' | 'threads' | 'x' | 'tiktok' | 'ads';
+  id: 'facebook' | 'instagram' | 'threads' | 'x' | 'tiktok' | 'ads' | 'google-analytics';
   label: string;
   description: string;
   /** Whether "Test connection" can check this group with a harmless call. */
@@ -90,6 +90,16 @@ export const CREDENTIAL_GROUPS: CredentialGroup[] = [
       { key: 'X_PIXEL_TOKEN', label: 'X conversions token', secret: true },
       { key: 'TIKTOK_PIXEL_ID', label: 'TikTok pixel ID', secret: false },
       { key: 'TIKTOK_ACCESS_TOKEN', label: 'TikTok events access token', secret: true },
+    ],
+  },
+  {
+    id: 'google-analytics',
+    label: 'Google Analytics (paid orders)',
+    description: 'Tells Google Analytics when a website order is paid, also when the shopper closed the page before the confirmation.',
+    testable: false,
+    fields: [
+      { key: 'GA4_MEASUREMENT_ID', label: 'Measurement ID', secret: false, pattern: /^G-[A-Z0-9]{6,14}$/, patternHint: 'A measurement ID looks like G-ABC123XYZ.', help: 'Leave empty to use the website tag\'s own ID. Only to override: GA Admin > Data streams > the website stream.' },
+      { key: 'GA4_API_SECRET', label: 'Measurement Protocol API secret', secret: true, help: 'GA: Admin > Data streams > the website stream > Measurement Protocol API secrets > Create. Copy the "Secret value".' },
     ],
   },
 ];

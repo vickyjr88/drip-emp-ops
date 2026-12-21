@@ -107,8 +107,14 @@ Why GA showed no shop events from 23 November to 20 December (found 2026-12-22):
 17 December at about 19:30 Nairobi time. No storefront checkout was paid between then and 20 December (the next was DE-2026-00262 on the
 21st). The "TEST-GA4-CHECK-..." orders of 17 December were not real: a local browser test that faked the order API and blocked every
 request to Google, so nothing could reach GA. Paid "website" orders keyed in by staff in the portal never pass the browser confirmation
-page and so never send `purchase`; the same is true of a customer who pays and closes the tab. Counting those needs a server-side send
-(GA4 Measurement Protocol) with an API secret from GA Admin > Data streams > Measurement Protocol API secrets, which is not set up.
+page and so never send `purchase`; the same is true of a customer who pays and closes the tab. Since 22 December the backend sends those too
+(GA4 Measurement Protocol, `backend/src/ga4-conversion/`): when Paystack settles a website order into PAID, it posts the same `purchase`
+(same transaction_id, same items and value) to GA. Checkout saves the shopper's GA client id from the `_ga` cookie on the order
+(`Order.gaClientId`) and the server sends under it, so when the browser's purchase also arrives GA counts one visitor and one transaction
+and keeps one. With no cookie (GA blocked), the client id is made from the order number. It is off until Portal > Settings > Google
+Analytics has a Measurement Protocol API secret (GA Admin > Data streams > the website stream > Measurement Protocol API secrets >
+Create). The Measurement ID defaults to the website tag's (`NEXT_PUBLIC_GA_MEASUREMENT_ID`, G-0K7239BRD6); set it there only to override. Saved values reach the running app within 30 seconds; no restart. Not
+covered: paid orders keyed in by staff in the portal (they never go through Paystack's settle).
 
 ## IndexNow (Bing and AI search)
 

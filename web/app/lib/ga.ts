@@ -41,6 +41,18 @@ function gtag(..._args: unknown[]) {
   });
 }
 
+/**
+ * The shopper's GA client id, from the _ga cookie ("GA1.1.123456789.1700000000" gives "123456789.1700000000"), or undefined when GA is
+ * blocked or has not set it. Sent with the checkout so the server's purchase for the order goes under the same visitor as the browser's.
+ */
+export function gaClientIdFromCookie(cookie: string): string | undefined {
+  const match = /(?:^|;\s*)_ga=GA\d+\.\d+\.(\d{1,20}\.\d{1,20})(?:;|$)/.exec(cookie);
+  return match ? match[1] : undefined;
+}
+export function gaClientId(): string | undefined {
+  return typeof document === 'undefined' ? undefined : gaClientIdFromCookie(document.cookie);
+}
+
 export type Ga4PurchaseLine = {
   sku: string;
   /** "Product — Variant", as the order line stores it. */

@@ -32,7 +32,7 @@ import { readCapturedAttribution } from '../lib/use-capture-referral';
 import { getSessionId, recordEvent } from '../lib/first-party';
 import { trackInitiateCheckout as trackMetaCheckout } from '../lib/meta-pixel';
 import { trackInitiateCheckout as trackTikTokCheckout } from '../lib/tiktok-pixel';
-import { trackGa4BeginCheckout } from '../lib/ga';
+import { gaClientId, trackGa4BeginCheckout } from '../lib/ga';
 
 const API = (process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:3100').replace(/\/$/, '');
 /**
@@ -388,6 +388,7 @@ export function CartClient() {
           voucherCode: voucher?.code ?? (voucherInput.trim() || undefined),
           password: wantAccount && form.password ? form.password : undefined,
           sessionId: getSessionId() ?? undefined,
+          gaClientId: gaClientId(),
           referralCode: attribution?.type === 'reseller' ? attribution.code : undefined,
           campaignCode: attribution?.type === 'campaign' ? attribution.code : undefined,
         }),

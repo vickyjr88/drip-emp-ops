@@ -73,3 +73,125 @@ test('an event waits for the GA config command, then queues as gtag arguments', 
   assert.equal(entry[1], 'add_to_cart');
   delete g.window;
 });
+
+// ---- Server-side purchase (Measurement Protocol) ----
+import { gaClientIdFromCookie } from '../../web/app/lib/ga';
+import { ga4ClientIdFor, ga4PurchaseBody, ga4ServerPurchaseParams } from '../src/ga4-conversion/ga4-purchase';
+import { Ga4ConversionService } from '../src/ga4-conversion/ga4-conversion.service';
+import { invalidCredential, findCredentialField } from '../src/credentials/credential-catalog';
+
+const paidOrder = {
+  orderNumber: 'DE-10234',
+  amountPaid: 6700,
+  voucherCode: 'XMAS300',
+  lines: [
+    { sku: 'AF1-WHT-42', description: 'Nike Air Force 1 — White / 42', quantity: 1, lineTotal: 4000 },
+    { sku: 'SOCK-BLK', description: 'Crew Socks — Black', quantity: 3, lineTotal: 3000 },
+  ],
+};
+
+test("the server's purchase parameters are the browser's, so GA can match the two", () => {
+  assert.deepEqual(ga4ServerPurchaseParams(paidOrder), ga4PurchaseParams(paidOrder));
+  const noVoucher = { ...paidOrder, voucherCode: null, lines: [{ sku: 'X', description: 'Plain tee', quantity: 0, lineTotal: 500 }] };
+  assert.deepEqual(ga4ServerPurchaseParams(noVoucher), ga4PurchaseParams(noVoucher));
+});
+
+test("the shopper's own GA client id is used when checkout saved one", () => {
+  assert.equal(ga4ClientIdFor({ orderNumber: 'DE-1', gaClientId: '123456789.1700000000' }), '123456789.1700000000');
+});
+
+test('without one, the client id is made from the order number and is the same every time', () => {
+  const a = ga4ClientIdFor({ orderNumber: 'DE-1', gaClientId: null });
+  assert.match(a, /^\d+\.\d+$/);
+  assert.equal(ga4ClientIdFor({ orderNumber: 'DE-1' }), a);
+  assert.notEqual(ga4ClientIdFor({ orderNumber: 'DE-2' }), a);
+  assert.equal(ga4ClientIdFor({ orderNumber: 'DE-1', gaClientId: 'not-a-ga-id' }), a);
+});
+
+test('the request body is one purchase event under that client id', () => {
+  const body = ga4PurchaseBody({ ...paidOrder, gaClientId: '1.2' });
+  assert.equal(body.client_id, '1.2');
+  assert.equal(body.events.length, 1);
+  assert.equal(body.events[0].name, 'purchase');
+  assert.equal(body.events[0].params.transaction_id, 'DE-10234');
+  assert.equal(body.events[0].params.value, 6700);
+});
+
+test('the _ga cookie gives the client id; anything else gives none', () => {
+  assert.equal(gaClientIdFromCookie('a=1; _ga=GA1.1.123456789.1700000000; _ga_FN=GS1'), '123456789.1700000000');
+  assert.equal(gaClientIdFromCookie('_ga=GA1.2.42.99'), '42.99');
+  assert.equal(gaClientIdFromCookie('_gat=1; x_ga=GA1.1.1.2'), undefined);
+  assert.equal(gaClientIdFromCookie(''), undefined);
+});
+
+function creds(values: Record<string, string>) {
+  return { get: (key: string) => values[key] ?? '' };
+}
+
+test('nothing is sent until both the measurement ID and the API secret are set', async () => {
+  const calls: unknown[] = [];
+  const realFetch = globalThis.fetch;
+  const realTag = process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID;
+  delete process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID;
+  globalThis.fetch = (async (...args: unknown[]) => { calls.push(args); return new Response(null, { status: 204 }); }) as typeof fetch;
+  try {
+    assert.equal(await new Ga4ConversionService(creds({ GA4_MEASUREMENT_ID: 'G-ABC123' })).trackPurchase(paidOrder), false);
+    assert.equal(await new Ga4ConversionService(creds({ GA4_API_SECRET: 's' })).trackPurchase(paidOrder), false);
+    assert.equal(calls.length, 0);
+  } finally {
+    globalThis.fetch = realFetch;
+    if (realTag !== undefined) process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID = realTag;
+  }
+});
+
+test("with only the secret in Settings, the website tag's measurement ID is used", () => {
+  const realTag = process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID;
+  process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID = 'G-0K7239BRD6';
+  try {
+    const service = new Ga4ConversionService(creds({ GA4_API_SECRET: 's' }));
+    assert.equal(service.configured, true);
+    assert.equal(new URL(service.url()).searchParams.get('measurement_id'), 'G-0K7239BRD6');
+    assert.equal(new URL(new Ga4ConversionService(creds({ GA4_API_SECRET: 's', GA4_MEASUREMENT_ID: 'G-OTHER1' })).url()).searchParams.get('measurement_id'), 'G-OTHER1');
+  } finally {
+    if (realTag === undefined) delete process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID; else process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID = realTag;
+  }
+});
+
+test('when set, the purchase is posted to GA with the ID and secret in the address', async () => {
+  const calls: { url: string; body: any }[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init: RequestInit) => {
+    calls.push({ url, body: JSON.parse(String(init.body)) });
+    return new Response(null, { status: 204 });
+  }) as typeof fetch;
+  try {
+    const sent = await new Ga4ConversionService(creds({ GA4_MEASUREMENT_ID: 'G-ABC123', GA4_API_SECRET: 'sec ret' })).trackPurchase({ ...paidOrder, gaClientId: '5.6' });
+    assert.equal(sent, true);
+    assert.equal(calls.length, 1);
+    const url = new URL(calls[0].url);
+    assert.equal(url.origin + url.pathname, 'https://www.google-analytics.com/mp/collect');
+    assert.equal(url.searchParams.get('measurement_id'), 'G-ABC123');
+    assert.equal(url.searchParams.get('api_secret'), 'sec ret');
+    assert.equal(calls[0].body.client_id, '5.6');
+    assert.equal(calls[0].body.events[0].params.transaction_id, 'DE-10234');
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('GA being down never throws into the payment', async () => {
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async () => { throw new Error('offline'); }) as typeof fetch;
+  try {
+    assert.equal(await new Ga4ConversionService(creds({ GA4_MEASUREMENT_ID: 'G-ABC123', GA4_API_SECRET: 's' })).trackPurchase(paidOrder), false);
+  } finally {
+    globalThis.fetch = realFetch;
+  }
+});
+
+test('Settings accepts a G- measurement ID and refuses anything else', () => {
+  const field = findCredentialField('GA4_MEASUREMENT_ID')!;
+  assert.equal(invalidCredential(field, 'G-TKG4ZZ9V2B'), null);
+  assert.notEqual(invalidCredential(field, 'UA-123-1'), null);
+  assert.ok(findCredentialField('GA4_API_SECRET')?.secret);
+});
