@@ -25,4 +25,4 @@ go to **Blog**, read and edit a draft, then press **Publish** (list row or edito
 | Post | Status | Notes |
 |---|---|---|
 | `smart-casual-shoes-guide` | **Published, rewritten** | Retitled and expanded for "smart casual shoes". The previous text is `smart-casual-shoes-guide.original.html`; the new body is `smart-casual-shoes-guide.revised.html`. |
-| `are-premium-casual-shoes-worth-buying` | Draft (unpublished) | Targets "are premium casual footwear options worth buying". Contains one illustrative cost-per-wear example (labelled as an example) and says Drip Emporium's prices run about KSh 2,000 to 5,000 "at the time of writing": re-check before publishing. Body: `are-premium-casual-shoes-worth-buying.html`. |
+| `are-premium-casual-shoes-worth-buying` | **Published** (live on 2026-12-21) | Targets "are premium casual footwear options worth buying". Contains one illustrative cost-per-wear example (labelled as an example) and says Drip Emporium's prices run about KSh 2,000 to 5,000 "at the time of writing": re-check before publishing. Body: `are-premium-casual-shoes-worth-buying.html`. |

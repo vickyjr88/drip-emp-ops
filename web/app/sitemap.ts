@@ -5,6 +5,7 @@ import type { ShopProduct } from './lib/shop';
 import { KIT_GUIDES } from './lib/kit-guides';
 import { watchBrandPath, watchPath, type WatchBrand, type WatchProduct } from './lib/watches';
 import { LEAGUES, clubPath, fetchKitsEnabled, kitPath, leaguePath, type KitClub, type KitProduct } from './lib/kits';
+import { isRestrictedBrand } from './lib/brand-policy';
 
 /**
  * Sitemap, including every active product and category.
@@ -112,7 +113,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       ? [
           { url: `${SITE_URL}/watches`, ...(watchesChanged ? { lastModified: watchesChanged } : {}), changeFrequency: 'daily', priority: 0.9 },
           // A brand with a single watch is thin and noindex, so it is not listed.
-          ...watchBrands.filter((b) => b.count >= 2).map((b) => ({ url: `${SITE_URL}${watchBrandPath(b.slug)}`, ...(watchesChanged ? { lastModified: watchesChanged } : {}), changeFrequency: 'weekly' as const, priority: 0.7 })),
+          ...watchBrands.filter((b) => b.count >= 2 && !isRestrictedBrand(b.name)).map((b) => ({ url: `${SITE_URL}${watchBrandPath(b.slug)}`, ...(watchesChanged ? { lastModified: watchesChanged } : {}), changeFrequency: 'weekly' as const, priority: 0.7 })),
           ...watches.map((w) => ({ url: `${SITE_URL}${watchPath(w.slug)}`, ...(w.updatedAt ? { lastModified: new Date(w.updatedAt) } : {}), changeFrequency: 'weekly' as const, priority: 0.8 })),
         ]
       : [];

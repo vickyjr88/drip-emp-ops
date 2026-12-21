@@ -1,4 +1,5 @@
 import type { WatchProduct } from './watches';
+import { feedSafe } from './brand-policy';
 
 /**
  * Rows for the Watches product feeds (Meta, Google, X catalogue format). One row per option: a plain watch is one row, a
@@ -18,6 +19,8 @@ export function watchFeedRows(products: WatchProduct[], siteUrl: string): WatchF
     // The feeds need a picture; a watch without one is left out rather than listed broken.
     const image = watch.imageUrls[0];
     if (!image) continue;
+    // "ROLEX", "HUBLOT GENEVE": on the site, never in a shopping feed (brand-policy.ts).
+    if (!feedSafe(watch)) continue;
     for (const variant of watch.variants) {
       rows.push({
         id: variant.sku,

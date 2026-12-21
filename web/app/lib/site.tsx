@@ -14,6 +14,8 @@
  * serving. Matches the default in .env.sample and docker-compose.yml.
  */
 
+import { namedAfterLuxuryBrand } from './brand-policy';
+
 export const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || 'http://localhost:3002').replace(
   /\/$/,
   '',
@@ -107,7 +109,7 @@ export function organizationSchema(socialUrls: string[] = []) {
  * the one genuinely per-product fact, built from what is actually in stock
  * for this shoe rather than a generic size range that may not apply to it.
  */
-export function productFaqSchema(product: { name: string; sizesInStock: string[]; anyInStock: boolean }) {
+export function productFaqSchema(product: { name: string; brand?: string | null; sizesInStock: string[]; anyInStock: boolean }) {
   const sizingAnswer = product.sizesInStock.length
     ? `${product.name} is currently in stock in sizes ${product.sizesInStock.join(', ')}. If your size is not listed, message us on WhatsApp -- we can often source it.`
     : `${product.name} is not on the shelf in any size right now, but every listed size is still available to order. Message us on WhatsApp with your size and we will tell you honestly how long it will take.`;
@@ -131,14 +133,17 @@ export function productFaqSchema(product: { name: string; sizesInStock: string[]
           text: 'Yes, visit us at Dubai Merchants Mall, Shop F53, Ronald Ngala Street, Nairobi CBD. Open Monday to Saturday, 08:00 to 20:00.',
         },
       },
-      {
-        '@type': 'Question',
-        name: `Is ${product.name} an original/authentic product?`,
-        acceptedAnswer: {
-          '@type': 'Answer',
-          text: 'Yes. We stock genuine branded footwear and are happy for you to inspect any pair in person before you buy.',
-        },
-      },
+      // Not said of an item named after a luxury brand ("Versace Glitters"): for those it would not be true.
+      ...(namedAfterLuxuryBrand(product)
+        ? []
+        : [{
+            '@type': 'Question',
+            name: `Is ${product.name} an original/authentic product?`,
+            acceptedAnswer: {
+              '@type': 'Answer',
+              text: 'Yes. We stock genuine branded footwear and are happy for you to inspect any pair in person before you buy.',
+            },
+          }]),
       {
         '@type': 'Question',
         name: `What sizes does ${product.name} come in?`,

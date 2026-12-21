@@ -5,6 +5,7 @@ import { fetchProduct, formatKes, priceLabel } from '../../lib/shop';
 import { fetchWatch, watchPath } from '../../lib/watches';
 import { sharePreviewUrl } from '../../lib/preview-image';
 import { productOffers, productRating } from '../../lib/product-schema';
+import { schemaBrand } from '../../lib/brand-policy';
 import { ProductClient } from './product-client';
 
 // Rendered per request so price and stock are never stale on the page a
@@ -21,7 +22,7 @@ export async function generateMetadata({ params }: { params: { slug: string } })
   // Shoppers search "<product> price in Kenya"; the title says so and carries the price, and the description says
   // what the pair is, whether it is on the shelf, and where to get it.
   const price = priceLabel(product);
-  const description = `${product.name}${product.brand && !product.name.toLowerCase().includes(product.brand.toLowerCase()) ? ` by ${product.brand}` : ''}: ${price} in Kenya. ${
+  const description = `${product.name}${schemaBrand(product.brand) && !product.name.toLowerCase().includes(product.brand!.toLowerCase()) ? ` by ${product.brand}` : ''}: ${price} in Kenya. ${
     product.sizesInStock.length
       ? `In stock in ${product.sizesInStock.join(', ')}.`
       : 'Not on the shelf right now: message us on WhatsApp to order yours.'
@@ -82,7 +83,7 @@ export default async function ProductPage({ params }: { params: { slug: string }
           // Every pair is sold new, and the first size's SKU identifies the model for shopping feeds.
           ...(product.variants[0]?.sku ? { sku: product.variants[0].sku } : {}),
           ...(product.category?.name ? { category: product.category.name } : {}),
-          ...(product.brand ? { brand: { '@type': 'Brand', name: product.brand } } : {}),
+          ...(schemaBrand(product.brand) ? { brand: { '@type': 'Brand', name: schemaBrand(product.brand) } } : {}),
           ...(product.imageUrls.length ? { image: product.imageUrls } : {}),
           ...(product.description ? { description: product.description } : {}),
           // Reviews are told to search engines only once there are enough to show on the page: a rating they cannot see on the page is not allowed.

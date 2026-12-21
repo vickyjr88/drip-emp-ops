@@ -8,6 +8,7 @@ import type { WatchBrand, WatchProduct } from './watches';
 import { watchPath } from './watches';
 import type { FaqItem } from './kit-seo';
 import { productOffers, productRating } from './product-schema';
+import { schemaBrand } from './brand-policy';
 
 const kes = (value: number) => (Number.isFinite(value) && value > 0 ? `KSh ${Math.round(value).toLocaleString('en-KE')}` : '');
 const fromPrice = (watches: Array<{ priceFrom: number }>) => {
@@ -70,7 +71,7 @@ export function watchTitle(watch: WatchProduct): string {
 }
 export function watchDescription(watch: WatchProduct): string {
   const price = kes(watch.priceFrom);
-  const brand = watch.brand && !watch.name.toLowerCase().includes(watch.brand.toLowerCase()) ? ` by ${watch.brand}` : '';
+  const brand = schemaBrand(watch.brand) && !watch.name.toLowerCase().includes(watch.brand!.toLowerCase()) ? ` by ${watch.brand}` : '';
   const stock = watch.anyInStock ? 'In stock.' : 'Message us to order yours.';
   return clip(`${watch.name}${brand}${price ? `: ${price}` : ''} in Kenya. ${stock} See it at Dubai Merchants Mall, Ronald Ngala Street, Nairobi, or order with delivery across Kenya.`);
 }
@@ -93,7 +94,7 @@ export function watchProductSchema(watch: WatchProduct, absolute: (path: string)
     name: watch.name,
     ...(watch.variants[0]?.sku ? { sku: watch.variants[0].sku } : {}),
     category: 'Watches',
-    ...(watch.brand ? { brand: { '@type': 'Brand', name: watch.brand } } : {}),
+    ...(schemaBrand(watch.brand) ? { brand: { '@type': 'Brand', name: schemaBrand(watch.brand) } } : {}),
     ...(watch.imageUrls.length ? { image: watch.imageUrls } : {}),
     ...(watch.description ? { description: watch.description } : {}),
     ...productRating(watch.reviews),

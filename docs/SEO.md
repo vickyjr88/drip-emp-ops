@@ -40,6 +40,12 @@ from the footer (their own **Popular Brands** column, editable under Site conten
   and one factual sentence: only a safe fact such as the year it first appeared).
 - **Luxury names are excluded** (`NO_BRAND_PAGE`: Rolex, Hublot, Patek Philippe, Seiko, Versace, Dior, ...). Some catalogue items are described as
   "styled after" such a brand; a page titled "Rolex watches in Nairobi" with a price of a few thousand shillings would mislead searchers.
+  The list now lives in `lib/brand-policy.ts` and covers the watch pages and feeds too: see "Luxury names" below.
+- **Model pages added 2026-12-21** from the live catalogue: Air Max 90 (13 styles, 12 on the shelf), Air Max 97 (5, none on the shelf),
+  New Balance 530 (3), New Balance 327 (2) and New Balance 9060 (3, none on the shelf). A model with nothing on the shelf still gets a page:
+  its copy says so ("None are on the shelf right now; message us on WhatsApp ..."), and the page fills as stock arrives. Considered and left
+  out: Air Max 95 and Air Max DN (2-3 styles, none in stock, thin), Jordan 1 (one style), and a "Converse Chuck Taylor" page (no product is
+  named Chuck Taylor; the Converse brand page already covers it). Tests: `npm run test:seo-pages` in `backend/`.
 
 ## Titles written for the searches people actually make
 
@@ -55,7 +61,29 @@ Added 2026-11-04 from Search Console queries ("smart casual shoes", "bagolee wat
 - **Home** is titled "Drip Emporium | Official Sneaker & Streetwear Shop in Nairobi" and the description opens "The official Drip Emporium shop". The `ShoeStore` schema carries `alternateName`.
 - **Single-product brands** (e.g. Bagolee, one watch) have no indexable brand page by design (`MIN_BRAND_PRODUCTS`); the product page carries the search.
 - Blog: `smart-casual-shoes-guide` was retitled "Smart Casual Shoes in Kenya: What to Wear and When" and expanded (original kept in `docs/blog-drafts/`).
-  `are-premium-casual-shoes-worth-buying` is an unpublished draft.
+  `are-premium-casual-shoes-worth-buying` has since been published (live and in `/llms.txt` on 2026-12-21).
+- Still unpublished drafts (all 404 on 2026-12-21), see `docs/blog-drafts/README.md`: `sneaker-shops-ronald-ngala-street-nairobi`,
+  `how-to-buy-sneakers-online-in-kenya-safely`, `how-much-do-sneakers-cost-in-kenya` (prices from 2026-10-31, re-check first) and
+  `protect-sneakers-nairobi-rainy-season` (short rains end in December; hold it for the March to May long rains).
+
+## Luxury names (brand pages, schema, shopping feeds)
+
+Added 2026-12-21. Some items are named after a luxury brand at a few thousand shillings: watches listed as "ROLEX", "HUBLOT GENEVE",
+"PATEKPHILIPPE", "SEIKO", "Rolex Couple Watches", and shoes such as "Versace Glitters", "Berluti Smart Casuals", "SB Dunk LV", "YSL Heels".
+They stay on the site under their own names. `web/app/lib/brand-policy.ts` holds the one list of restricted names and decides:
+
+- **No brand page.** The shoe side already had this (`NO_BRAND_PAGE`); the watch side did not, and `/watches/brand/rolex` ("Rolex Watches in
+  Kenya: From KSh 3,500") was indexed and in the sitemap. Restricted watch brands are now dropped from `fetchWatchBrands()`, so their page
+  answers 404, they leave the sitemap, `/llms.txt`, the brand directory and the filter, and a watch's page no longer links or breadcrumbs to one.
+- **No `brand` in structured data** and no "by Rolex" in the description (`schemaBrand()`), on shoe and watch product pages.
+- **Not in the shopping feeds** (`feedSafe()` in `lib/product-feed.ts` and `lib/watch-feed.ts`, so Google Merchant Center, Meta, X and TikTok
+  feeds alike). Changing only the brand field would not help: the title itself says "ROLEX". Merchant Center's counterfeit policy can suspend
+  the whole account over such items. This also removes them from Meta catalogue ads.
+- **No "Is it original/authentic? Yes, genuine branded footwear"** in the product FAQ markup for these items (`productFaqSchema` in `lib/site.tsx`).
+
+Matching is on the brand field (any spelling or spacing: "PATEKPHILIPPE", "Off-White") or a whole word of the product name, so "LV" inside a word
+does not match. "Lora Piano" (a near-spelling of Loro Piana) is **not** on the list; decide whether it should be. To add a name, add it to
+`RESTRICTED_BRANDS` and to `backend/test/brand-policy.test.ts`.
 
 ## IndexNow (Bing and AI search)
 
