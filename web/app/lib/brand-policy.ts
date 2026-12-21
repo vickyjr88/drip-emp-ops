@@ -19,7 +19,7 @@
 const RESTRICTED_BRANDS = [
   'rolex', 'hublot', 'patek philippe', 'audemars piguet', 'richard mille', 'tag heuer', 'omega', 'cartier', 'seiko',
   'versace', 'dior', 'christian dior', 'berluti', 'gucci', 'prada', 'balenciaga', 'louis vuitton', 'lv', 'fendi',
-  'burberry', 'chanel', 'hermes', 'off white', 'ysl', 'yves saint laurent', 'saint laurent', 'loro piana',
+  'burberry', 'chanel', 'hermes', 'off white', 'ysl', 'yves saint laurent', 'saint laurent', 'loro piana', 'lora piano',
   'christian louboutin',
 ];
 

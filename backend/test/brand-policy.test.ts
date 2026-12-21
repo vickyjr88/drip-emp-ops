@@ -4,16 +4,16 @@ import { feedSafe, isRestrictedBrand, mentionsRestrictedBrand, schemaBrand } fro
 import { watchFeedRows } from '../../web/app/lib/watch-feed';
 
 test('brand fields naming a luxury brand are restricted, however they are spelled', () => {
-  for (const brand of ['Rolex', 'ROLEX', 'HUBLOT', 'PATEKPHILIPPE', 'Patek Philippe', 'patek-philippe', 'SEIKO', 'Versace', 'Berluti', 'Off-White', 'Louis Vuitton', 'Hermès']) {
+  for (const brand of ['Rolex', 'ROLEX', 'HUBLOT', 'PATEKPHILIPPE', 'Patek Philippe', 'patek-philippe', 'SEIKO', 'Versace', 'Berluti', 'Off-White', 'Louis Vuitton', 'Hermès', 'Lora Piano', 'LORA PIANO']) {
     assert.equal(isRestrictedBrand(brand), true, brand);
   }
-  for (const brand of ['Nike', 'Adidas', 'Curren', 'Bagolee', 'Timberland', 'Santoni Milano', 'Lora Piano', '', null, undefined]) {
+  for (const brand of ['Nike', 'Adidas', 'Curren', 'Bagolee', 'Timberland', 'Santoni Milano', '', null, undefined]) {
     assert.equal(isRestrictedBrand(brand), false, String(brand));
   }
 });
 
 test('names are matched on whole words only', () => {
-  for (const name of ['HUBLOT GENEVE', 'Rolex Couple Watches', 'SB Dunk LV', 'YSL  Heels', 'Versace Glitters', 'PATEKPHILIPPE']) {
+  for (const name of ['HUBLOT GENEVE', 'Rolex Couple Watches', 'SB Dunk LV', 'YSL  Heels', 'Versace Glitters', 'PATEKPHILIPPE', 'Lora Piano Ladies Loafers']) {
     assert.equal(mentionsRestrictedBrand(name), true, name);
   }
   // "LV" inside a word, "Omega" as part of another word, and ordinary catalogue names are not matches.
