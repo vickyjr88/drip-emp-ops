@@ -98,6 +98,11 @@ Property 489648592, tag `G-0K7239BRD6` (`NEXT_PUBLIC_GA_MEASUREMENT_ID`), storef
 | `begin_checkout` | the cart (which is the checkout form), once per visit, value before voucher | 2026-12-22 |
 | `purchase` | `/checkout/complete`, once the order shows as paid, once per order | 2026-12-17 |
 
+**Events wait for the GA `config` command** (`gaConfigured` in `lib/ga.ts`, using the pixels' wait queue). gtag sends an event only to tags
+configured before it in `window.dataLayer`; a product page reports `view_item` as it hydrates, a moment before the GA script runs, and on
+2026-12-22 the live queue read `set, event view_item, js, config`: every product view was dropped. The confirmation page's `purchase`
+fires just as early, so it was very likely dropped the same way. `add_to_cart` (a tap, later) was not affected.
+
 Why GA showed no shop events from 23 November to 20 December (found 2026-12-22): only `purchase` was ever coded, and it went live on
 17 December at about 19:30 Nairobi time. No storefront checkout was paid between then and 20 December (the next was DE-2026-00262 on the
 21st). The "TEST-GA4-CHECK-..." orders of 17 December were not real: a local browser test that faked the order API and blocked every

@@ -3,10 +3,18 @@
  *
  * The gtag snippet that StorefrontAnalytics loads reads its queue from `window.dataLayer`. Events are pushed there directly rather than through
  * `sendGAEvent` from @next/third-parties, which drops an event (with a console warning) when it runs before the GA init script has made the
- * dataLayer: the order confirmation page can report a purchase that early. A queued event is sent once gtag.js loads.
+ * dataLayer.
  *
- * gtag only acts on `arguments` objects, never on plain arrays, hence `push(arguments)`.
+ * But an event must not reach the dataLayer before the tag's own `config` command either: gtag sends each event to the tags configured *before*
+ * it in the queue, so one queued ahead of `config` goes nowhere. That is what happened to every `view_item` (a product page reports it as it
+ * hydrates, a moment before the GA script runs; seen live on 2026-12-22 as dataLayer = [set, event view_item, js, config]) and, very likely, to
+ * `purchase` on the order confirmation page. So each event waits, in order, until `config` is in the queue (the same wait the ad pixels use,
+ * pixel-ready.ts), and is dropped quietly after 30 s if GA never loads (an ad blocker).
+ *
+ * gtag only acts on `arguments` objects, never on plain arrays, hence pushing `arguments`.
  */
+
+import { whenPixelReady } from './pixel-ready';
 
 declare global {
   interface Window {
@@ -14,11 +22,23 @@ declare global {
   }
 }
 
+/** Whether the GA tag's `config` command is already in the queue, so an event pushed now has somewhere to go. */
+export function gaConfigured(layer: unknown[] | undefined): boolean {
+  return (layer ?? []).some((entry) => typeof entry === 'object' && entry !== null && (entry as ArrayLike<unknown>)[0] === 'config');
+}
+
 function gtag(..._args: unknown[]) {
   if (!process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID || typeof window === 'undefined') return;
-  window.dataLayer = window.dataLayer || [];
   // eslint-disable-next-line prefer-rest-params
-  window.dataLayer.push(arguments);
+  const args = arguments;
+  whenPixelReady({
+    configured: true,
+    isReady: () => gaConfigured(window.dataLayer),
+    send: () => {
+      window.dataLayer = window.dataLayer || [];
+      window.dataLayer.push(args);
+    },
+  });
 }
 
 export type Ga4PurchaseLine = {

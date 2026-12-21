@@ -55,13 +55,19 @@ test('the steps before a purchase: view_item, add_to_cart and begin_checkout, in
   assert.equal('item_variant' in checkout.items[1], false);
 });
 
-test('events queue on window.dataLayer as gtag arguments, even before gtag.js has loaded', async () => {
+test('an event waits for the GA config command, then queues as gtag arguments', async () => {
   process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID = 'G-TEST';
+  const { trackGa4AddToCart, gaConfigured } = await import('../../web/app/lib/ga');
+  const args = function (..._a: unknown[]) { return arguments; } as (...a: unknown[]) => IArguments;
+  // The live bug: view_item ahead of js/config.
+  assert.equal(gaConfigured([args('set', 'developer_id', true), args('event', 'view_item', {})]), false);
+  assert.equal(gaConfigured([args('js', new Date()), args('config', 'G-TEST'), { event: 'gtm.dom' }]), true);
+  assert.equal(gaConfigured(undefined), false);
+
   const g = globalThis as any;
-  g.window = {};
-  const { trackGa4AddToCart } = await import('../../web/app/lib/ga');
+  g.window = { dataLayer: [args('js', new Date()), args('config', 'G-TEST')] };
   trackGa4AddToCart({ sku: 'S', name: 'Shoe', size: 'EUR 41', priceKes: 3500 });
-  const [entry] = g.window.dataLayer;
+  const entry = g.window.dataLayer[2];
   assert.equal(Object.prototype.toString.call(entry), '[object Arguments]');
   assert.equal(entry[0], 'event');
   assert.equal(entry[1], 'add_to_cart');
