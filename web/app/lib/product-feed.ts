@@ -1,5 +1,6 @@
 import { SITE_URL } from './site';
 import type { ShopProduct } from './shop';
+import { feedSafe } from './brand-policy';
 
 /**
  * Shared row-shaping for the X (Twitter) Shopping product feeds.
@@ -36,6 +37,8 @@ export function feedRows(products: ShopProduct[]): FeedRow[] {
   for (const product of products) {
     const image = product.imageUrls?.[0];
     if (!image) continue;
+    // Items named after a luxury brand stay on the site but not in shopping feeds (brand-policy.ts).
+    if (!feedSafe(product)) continue;
 
     const link = `${SITE_URL}/shop/${product.slug}`;
     const description = product.description || product.name;

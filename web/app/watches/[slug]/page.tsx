@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { JsonLd, SITE_NAME, absoluteUrl } from '../../lib/site';
-import { fetchWatch, watchBrandPath, watchPath, brandSlug } from '../../lib/watches';
+import { fetchWatch, hasWatchBrandPage, watchBrandPath, watchPath, brandSlug } from '../../lib/watches';
 import { breadcrumbSchema, faqSchema } from '../../lib/kit-seo';
 import { watchDescription, watchFaqs, watchProductSchema, watchTitle } from '../../lib/watch-seo';
 import { WatchClient } from './watch-client';
@@ -33,7 +33,7 @@ export default async function WatchPage({ params }: { params: { slug: string } }
       <JsonLd data={breadcrumbSchema([
         { name: 'Home', url: absoluteUrl('/') },
         { name: 'Watches', url: absoluteUrl('/watches') },
-        ...(watch.brand ? [{ name: watch.brand, url: absoluteUrl(watchBrandPath(brandSlug(watch.brand))) }] : []),
+        ...(hasWatchBrandPage(watch.brand) ? [{ name: watch.brand, url: absoluteUrl(watchBrandPath(brandSlug(watch.brand))) }] : []),
         { name: watch.name, url: absoluteUrl(watchPath(watch.slug)) },
       ])} />
       <JsonLd data={watchProductSchema(watch, absoluteUrl)} />

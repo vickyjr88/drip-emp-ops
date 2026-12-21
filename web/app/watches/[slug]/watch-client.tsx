@@ -16,7 +16,7 @@ import { useCart } from '../../lib/cart';
 import { useEnquiryContact } from '../../lib/use-enquiry-contact';
 import { absoluteUrl } from '../../lib/site';
 import { formatKes, priceLabel } from '../../lib/shop';
-import { brandSlug, watchBrandPath, watchPath, type WatchProduct } from '../../lib/watches';
+import { brandSlug, hasWatchBrandPage, watchBrandPath, watchPath, type WatchProduct } from '../../lib/watches';
 import type { FaqItem } from '../../lib/kit-seo';
 import { trackAddToCart as trackMetaAddToCart } from '../../lib/meta-pixel';
 import { trackAddToCart as trackXAddToCart } from '../../lib/x-pixel';
@@ -45,7 +45,7 @@ export function WatchClient({ watch, faqs }: { watch: WatchProduct; faqs: FaqIte
       <main className="lp-main-content de-product wt-page">
         <nav className="lp-container de-crumbs" aria-label="Breadcrumb">
           <Link href="/watches">Watches</Link>
-          {watch.brand ? <><span aria-hidden="true">/</span><Link href={watchBrandPath(brandSlug(watch.brand))}>{watch.brand}</Link></> : null}
+          {hasWatchBrandPage(watch.brand) ? <><span aria-hidden="true">/</span><Link href={watchBrandPath(brandSlug(watch.brand))}>{watch.brand}</Link></> : null}
         </nav>
 
         <section className="lp-container de-product-main">
@@ -71,7 +71,7 @@ export function WatchClient({ watch, faqs }: { watch: WatchProduct; faqs: FaqIte
           <div className="de-product-info">
             <div className="de-product-title-row">
               <div className="de-product-title-row-left">
-                {watch.brand ? <p className="de-product-brand"><Link href={watchBrandPath(brandSlug(watch.brand))}>{watch.brand}</Link></p> : null}
+                {hasWatchBrandPage(watch.brand) ? <p className="de-product-brand"><Link href={watchBrandPath(brandSlug(watch.brand))}>{watch.brand}</Link></p> : null}
               </div>
               <div className="de-product-title-row-actions">
                 <ShareButton url={absoluteUrl(watchPath(watch.slug))} title={watch.name} text={`${watch.name}${watch.brand ? ` by ${watch.brand}` : ''} — ${priceLabel(watch as any)}`} />

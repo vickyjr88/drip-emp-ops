@@ -4,6 +4,7 @@
  */
 
 import type { ShopProduct } from './shop';
+import { isRestrictedBrand } from './brand-policy';
 
 const BROWSER_API = (process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:3100').replace(/\/$/, '');
 const SERVER_API = (process.env.INTERNAL_API_BASE_URL || BROWSER_API).replace(/\/$/, '');
@@ -34,7 +35,10 @@ export function fetchWatches(query: Record<string, string | undefined> = {}, tok
   return get<WatchProduct[]>(`/watches/products${suffix}`, [], token);
 }
 export const fetchWatch = (slug: string, token?: string | null) => get<WatchProduct | null>(`/watches/products/${slug}`, null, token);
-export const fetchWatchBrands = () => get<WatchBrand[]>('/watches/brands', []);
+/** Brands with a page of their own: luxury names ("ROLEX", "HUBLOT") get none, see brand-policy.ts. */
+export const fetchWatchBrands = async () => (await get<WatchBrand[]>('/watches/brands', [])).filter((b) => !isRestrictedBrand(b.name));
+/** Whether a watch's brand has a page to link to. */
+export const hasWatchBrandPage = (brand: string | null | undefined): brand is string => Boolean(brand?.trim()) && !isRestrictedBrand(brand);
 /** How many watches are on sale: the menu shows a Watches link only when there are some. */
 export const fetchWatchCount = async () => (await get<{ count: number }>('/watches/status', { count: 0 })).count;
 

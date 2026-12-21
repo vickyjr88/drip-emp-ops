@@ -10,6 +10,7 @@
  */
 import { formatKes, type ShopProduct } from './shop';
 import { STORE_ADDRESS, STORE_HOURS } from './site';
+import { isRestrictedBrand } from './brand-policy';
 
 export type CollectionKind = 'brand' | 'collection';
 
@@ -35,15 +36,10 @@ export const slugify = (text: string) =>
     .replace(/^-+|-+$/g, '');
 
 /**
- * No brand landing page for these names. Some products in the catalogue are described as "styled after" a luxury brand
- * (a watch "styled after the classic Rolex look"), and a page titled "Rolex watches in Nairobi" with a price of a few
- * thousand shillings would tell searchers they can buy the real thing for that. The products stay on the site under
- * their own names; they just do not get a page that trades on the brand.
+ * No brand landing page for luxury names (Rolex, Hublot, Versace, Berluti, ...): the list and the reason live in
+ * `brand-policy.ts`, shared with the watch pages, the product schema and the shopping feeds.
  */
-export const NO_BRAND_PAGE = new Set([
-  'rolex', 'hublot', 'patekphilippe', 'patek-philippe', 'seiko', 'omega', 'cartier', 'versace', 'dior', 'berluti',
-  'gucci', 'prada', 'balenciaga', 'louis-vuitton', 'lv', 'fendi', 'burberry', 'chanel', 'hermes', 'off-white',
-]);
+export const NO_BRAND_PAGE = { has: (slugOrName: string) => isRestrictedBrand(slugOrName) };
 
 /** A page is worth indexing once it has enough products to be a real collection rather than a thin page. */
 export const MIN_BRAND_PRODUCTS = 3;
@@ -55,6 +51,8 @@ type Series = { slug: string; name: string; match: RegExp; blurb: string; /** Ho
 const SERIES: Series[] = [
   { slug: 'air-force-1', name: 'Nike Air Force 1', match: /air\s?force\s?1\b|airforce\s?1\b|\baf1\b/i, blurb: 'The Air Force 1 first appeared in 1982 and has stayed a streetwear staple ever since, in everything from all-white to custom colourways.' },
   { slug: 'air-max', name: 'Nike Air Max', match: /air\s?max/i, blurb: 'Nike introduced visible Air cushioning in the Air Max line in 1987; the 90, 95 and 97 are among its best-known shapes.' },
+  { slug: 'air-max-90', name: 'Nike Air Max 90', alias: 'Air Max 90s', match: /air\s?max\s?90\b/i, blurb: 'The Air Max 90 was first released in 1990 and kept the visible Air unit in the heel, inside a layered running-shoe upper.' },
+  { slug: 'air-max-97', name: 'Nike Air Max 97', match: /air\s?max\s?97\b/i, blurb: 'The Air Max 97 arrived in 1997 with a full-length visible Air unit and a rippled, wave-lined upper.' },
   { slug: 'jordan-4', name: 'Air Jordan 4', match: /jordan\s?4\b/i, blurb: 'The Air Jordan 4 was first released in 1989 and is recognisable by its mesh side panels and lace wings.' },
   { slug: 'nike-dunk', name: 'Nike Dunk', alias: 'Nike Dunks', match: /\bdunk/i, blurb: 'The Dunk started life as a basketball shoe in 1985 and became a skate and streetwear favourite.' },
   { slug: 'nike-tn', name: 'Nike Air Max TN (Tuned Air)', match: /\btn\b/i, blurb: 'The Air Max Plus, known as the TN for its Tuned Air units, arrived in 1998 with a wavy, layered upper.' },
@@ -63,6 +61,9 @@ const SERIES: Series[] = [
   { slug: 'adidas-samba', name: 'Adidas Samba', alias: 'Adidas Sambas', match: /samba/i, blurb: 'The Samba dates back to 1949, built as a football shoe for icy pitches, and keeps its slim profile and gum sole.' },
   { slug: 'adidas-stan-smith', name: 'Adidas Stan Smith', match: /stan\s?smith/i, blurb: 'The Stan Smith is a minimalist tennis shoe, named after the player in 1971, with perforated stripes and a clean leather upper.' },
   { slug: 'adidas-campus', name: 'Adidas Campus', match: /campus/i, blurb: 'The Campus is a suede low-top from the 1970s with a retro basketball look.' },
+  { slug: 'new-balance-530', name: 'New Balance 530', match: /new\s?balance\s?530\b|\bnb\s?530\b/i, blurb: 'The 530 is a retro running shoe from New Balance\'s archive, with a breathable mesh upper and a chunky, layered sole.' },
+  { slug: 'new-balance-327', name: 'New Balance 327', match: /new\s?balance\s?327\b|\bnb\s?327\b/i, blurb: 'The 327 launched in 2020, reworking New Balance running shoes of the 1970s with an oversized "N" on the side.' },
+  { slug: 'new-balance-9060', name: 'New Balance 9060', match: /new\s?balance\s?9060\b|\bnb\s?9060\b/i, blurb: 'The 9060 launched in 2022, drawing on New Balance\'s 99X running line with a sculpted, chunky midsole.' },
 ];
 
 /** The most common value, so one stray spelling does not rename a whole brand. */
@@ -205,7 +206,7 @@ export function collectionFaqs(c: Collection): Faq[] {
     faqs.push({
       question: c.alias ? `Which ${c.alias} do you stock?` : `Which ${subject} styles do you stock?`,
       answer: `${named.join(', ')}${c.products.length > named.length ? `, and ${c.products.length - named.length} more` : ''}. ${
-        f.inStockStyles > 0 ? `${f.inStockStyles} of ${f.count} ${f.count === 1 ? 'is' : 'are'} on the shelf in at least one size right now.` : 'None are on the shelf in every size right now; message us on WhatsApp and we will tell you how quickly we can get your size.'
+        f.inStockStyles > 0 ? `${f.inStockStyles} of ${f.count} ${f.count === 1 ? 'is' : 'are'} on the shelf in at least one size right now.` : 'None are on the shelf right now; message us on WhatsApp and we will tell you how quickly we can get your size.'
       }`,
     });
   }
