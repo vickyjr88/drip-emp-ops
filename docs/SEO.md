@@ -82,7 +82,7 @@ They stay on the site under their own names. `web/app/lib/brand-policy.ts` holds
 - **No "Is it original/authentic? Yes, genuine branded footwear"** in the product FAQ markup for these items (`productFaqSchema` in `lib/site.tsx`).
 
 Matching is on the brand field (any spelling or spacing: "PATEKPHILIPPE", "Off-White") or a whole word of the product name, so "LV" inside a word
-does not match. "Lora Piano" (a near-spelling of Loro Piana) is **not** on the list; decide whether it should be. To add a name, add it to
+does not match. "Lora Piano" (a near-spelling of Loro Piana) was added on 2026-12-21, so "Lora Piano Ladies Loafers" is treated the same way. To add a name, add it to
 `RESTRICTED_BRANDS` and to `backend/test/brand-policy.test.ts`.
 
 ## IndexNow (Bing and AI search)
