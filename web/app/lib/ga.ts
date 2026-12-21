@@ -75,3 +75,56 @@ export function ga4PurchaseParams(order: {
 export function trackGa4Purchase(order: Parameters<typeof ga4PurchaseParams>[0]) {
   gtag('event', 'purchase', ga4PurchaseParams(order));
 }
+
+/**
+ * The shopping steps before a purchase. GA4 had none of these: only `purchase` was ever sent, so its funnel and item reports were empty
+ * (Meta, X and TikTok had them all along). Same item names as `purchase` (the product name, the size as the variant), so one product
+ * lines up across views, carts and sales.
+ */
+
+/** A product or watch page is opened. Once per landing, not per size tap. */
+export function ga4ViewItemParams(product: { id: string; name: string; price: number; brand?: string | null; category?: string | null }) {
+  const price = Number.isFinite(product.price) && product.price > 0 ? product.price : 0;
+  return {
+    currency: 'KES',
+    value: price,
+    items: [{
+      item_id: product.id,
+      item_name: product.name,
+      ...(product.brand ? { item_brand: product.brand } : {}),
+      ...(product.category ? { item_category: product.category } : {}),
+      price,
+      quantity: 1,
+    }],
+  };
+}
+export function trackGa4ViewItem(product: Parameters<typeof ga4ViewItemParams>[0]) {
+  gtag('event', 'view_item', ga4ViewItemParams(product));
+}
+
+export type Ga4CartLine = { sku: string; name: string; size?: string | null; priceKes: number; quantity?: number };
+
+const cartItem = (line: Ga4CartLine): Ga4Item => ({
+  item_id: line.sku,
+  item_name: line.name,
+  ...(line.size ? { item_variant: line.size } : {}),
+  price: line.priceKes,
+  quantity: line.quantity && line.quantity > 0 ? line.quantity : 1,
+});
+
+/** A size is added to the cart. */
+export function ga4AddToCartParams(line: Ga4CartLine) {
+  const item = cartItem(line);
+  return { currency: 'KES', value: item.price * item.quantity, items: [item] };
+}
+export function trackGa4AddToCart(line: Ga4CartLine) {
+  gtag('event', 'add_to_cart', ga4AddToCartParams(line));
+}
+
+/** The cart (which is also the checkout form) is opened with something in it. `value` is the basket before any voucher. */
+export function ga4BeginCheckoutParams(lines: Ga4CartLine[], value: number) {
+  return { currency: 'KES', value, items: lines.map(cartItem) };
+}
+export function trackGa4BeginCheckout(lines: Ga4CartLine[], value: number) {
+  gtag('event', 'begin_checkout', ga4BeginCheckoutParams(lines, value));
+}

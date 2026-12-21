@@ -33,3 +33,37 @@ test('a line without a variant keeps the whole description as its name', () => {
     item_id: 'X', item_name: 'Gift card', price: 500.5, quantity: 2,
   });
 });
+
+test('the steps before a purchase: view_item, add_to_cart and begin_checkout, in KES, named like the purchase items', async () => {
+  const { ga4ViewItemParams, ga4AddToCartParams, ga4BeginCheckoutParams } = await import('../../web/app/lib/ga');
+  assert.deepEqual(ga4ViewItemParams({ id: 'p1', name: 'Air Max 90 Black', price: 3800, brand: 'Nike', category: 'Sneakers' }), {
+    currency: 'KES', value: 3800,
+    items: [{ item_id: 'p1', item_name: 'Air Max 90 Black', item_brand: 'Nike', item_category: 'Sneakers', price: 3800, quantity: 1 }],
+  });
+  // A product with no price yet is reported at zero, never NaN.
+  assert.equal(ga4ViewItemParams({ id: 'p2', name: 'X', price: Number.NaN }).value, 0);
+  assert.deepEqual(ga4AddToCartParams({ sku: 'AM90-BLK-42', name: 'Air Max 90 Black', size: 'EUR 42', priceKes: 3800, quantity: 2 }), {
+    currency: 'KES', value: 7600,
+    items: [{ item_id: 'AM90-BLK-42', item_name: 'Air Max 90 Black', item_variant: 'EUR 42', price: 3800, quantity: 2 }],
+  });
+  const checkout = ga4BeginCheckoutParams([
+    { sku: 'AM90-BLK-42', name: 'Air Max 90 Black', size: 'EUR 42', priceKes: 3800, quantity: 1 },
+    { sku: 'W-1', name: 'Curren 8407', size: '', priceKes: 3000, quantity: 1 },
+  ], 6800);
+  assert.equal(checkout.value, 6800);
+  assert.deepEqual(checkout.items.map((i) => i.item_id), ['AM90-BLK-42', 'W-1']);
+  assert.equal('item_variant' in checkout.items[1], false);
+});
+
+test('events queue on window.dataLayer as gtag arguments, even before gtag.js has loaded', async () => {
+  process.env.NEXT_PUBLIC_GA_MEASUREMENT_ID = 'G-TEST';
+  const g = globalThis as any;
+  g.window = {};
+  const { trackGa4AddToCart } = await import('../../web/app/lib/ga');
+  trackGa4AddToCart({ sku: 'S', name: 'Shoe', size: 'EUR 41', priceKes: 3500 });
+  const [entry] = g.window.dataLayer;
+  assert.equal(Object.prototype.toString.call(entry), '[object Arguments]');
+  assert.equal(entry[0], 'event');
+  assert.equal(entry[1], 'add_to_cart');
+  delete g.window;
+});

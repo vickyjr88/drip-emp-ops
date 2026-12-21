@@ -7,7 +7,7 @@
 
 import Image from 'next/image';
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { EliteLayout } from '../../components/elite-layout';
 import { FaqList } from '../../components/kit-parts';
 import { WatchCard } from '../../components/watch-parts';
@@ -21,12 +21,18 @@ import type { FaqItem } from '../../lib/kit-seo';
 import { trackAddToCart as trackMetaAddToCart } from '../../lib/meta-pixel';
 import { trackAddToCart as trackXAddToCart } from '../../lib/x-pixel';
 import { trackAddToCart as trackTikTokAddToCart } from '../../lib/tiktok-pixel';
+import { trackGa4AddToCart, trackGa4ViewItem } from '../../lib/ga';
 
 export function WatchClient({ watch, faqs }: { watch: WatchProduct; faqs: FaqItem[] }) {
   const cart = useCart();
   const enquiry = useEnquiryContact();
   const [image, setImage] = useState(0);
   const [added, setAdded] = useState(false);
+  // Once per watch landing, like the shoe pages.
+  useEffect(() => {
+    trackGa4ViewItem({ id: watch.id, name: watch.name, price: watch.priceFrom, brand: watch.brand, category: 'Watches' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [watch.id]);
   const [variantId, setVariantId] = useState<string | null>(watch.variants.find((v) => v.inStock)?.id ?? watch.variants[0]?.id ?? null);
   const chosen = watch.variants.find((v) => v.id === variantId) ?? null;
   const choice = watch.options.length > 1 && chosen ? chosen.name : '';
@@ -104,6 +110,7 @@ export function WatchClient({ watch, faqs }: { watch: WatchProduct; faqs: FaqIte
                   cart.add({ variantId: chosen.id, productSlug: watch.slug, name: watch.name, size: choice, sku: chosen.sku, priceKes: chosen.priceKes, imageUrl: watch.imageUrls[0] || null, path: watchPath(watch.slug) });
                   const track = { contentId: watch.id, contentName: watch.name, value: chosen.priceKes };
                   trackMetaAddToCart(track); trackXAddToCart(track); trackTikTokAddToCart(track);
+                  trackGa4AddToCart({ sku: chosen.sku, name: watch.name, size: choice, priceKes: chosen.priceKes });
                   setAdded(true);
                   window.setTimeout(() => setAdded(false), 2500);
                 }}
