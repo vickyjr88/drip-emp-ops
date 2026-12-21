@@ -20,7 +20,8 @@ type Funnel = {
   repliedAfter: number; stoppedAfter: number; orders: number; buyers: number; revenue: number;
 };
 type DayRow = { day: string; delivered: number; read: number; pending: number; failed: number };
-type Coverage = { total: number; reached: number; left: number };
+/** undeliverable: failed with 131026 or 131049, so not sent it again (missing from older servers). */
+type Coverage = { total: number; reached: number; left: number; undeliverable?: number };
 export type Analytics = {
   kind: string;
   label: string;
@@ -278,7 +279,10 @@ export function OutreachResults({
                           <button type="button" className="portal-inline-btn" style={{ justifySelf: 'start' }} onClick={() => onSendRemaining(data.kind, a)}>
                             Send to the {num(c.left)} who have not had it →
                           </button>
-                        ) : <span className="ow-hint">Everyone has it.</span>}
+                        ) : <span className="ow-hint">{c.undeliverable ? 'Everyone who can get it has it.' : 'Everyone has it.'}</span>}
+                        {c.undeliverable ? (
+                          <span className="ow-hint">{num(c.undeliverable)} not sent again: Meta couldn&apos;t deliver to them (131026) or held it back (131049).</span>
+                        ) : null}
                       </div>
                     );
                   })}

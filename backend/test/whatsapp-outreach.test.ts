@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DEFAULT_APP_URL, greetingName, safeUrl, templateFor } from '../src/whatsapp-outreach/whatsapp-outreach.kinds';
-import { WhatsAppOutreachService } from '../src/whatsapp-outreach/whatsapp-outreach.service';
+import { WhatsAppOutreachService, noResendCode, settledDetail } from '../src/whatsapp-outreach/whatsapp-outreach.service';
 import { WhatsAppOutreachController } from '../src/whatsapp-outreach/whatsapp-outreach.controller';
 
 test('the greeting uses a real first name and otherwise says "there"', () => {
@@ -188,4 +188,15 @@ test('a contact who is not a customer is skipped without a send', async () => {
   const known = await service.sendForContact({ kind: 'APP', email: ' ann@x.co ' });
   assert.equal(known.outcome, 'SENT');
   assert.equal(calls.length, 1);
+});
+
+test('only 131026 and 131049 delivery failures stop a resend of the same message', () => {
+  assert.equal(noResendCode({ delivery: 'failed', deliveryError: '131026: Message undeliverable' }), '131026');
+  assert.equal(noResendCode({ delivery: 'failed', deliveryError: '131049: held back' }), '131049');
+  assert.equal(noResendCode({ delivery: 'failed', deliveryError: '131042: payment' }), null);
+  assert.equal(noResendCode({ delivery: 'read', deliveryError: null }), null);
+  assert.equal(noResendCode({ delivery: null }), null);
+  assert.match(settledDetail('131026'), /can't deliver/);
+  assert.match(settledDetail('131049'), /limit marketing/);
+  assert.equal(settledDetail(null), 'Already sent');
 });

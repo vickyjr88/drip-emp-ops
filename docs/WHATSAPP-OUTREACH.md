@@ -83,6 +83,11 @@ These are read the way the website reads them, with the defaults filling anythin
 ## Behaviour
 
 - A customer who already **received** a message is skipped unless "Send again" is ticked. A failed attempt does not count, so it can be retried. Neither does a message Meta accepted and later **reported as failed** (a number not on WhatsApp, an account payment problem): they stay on the list for the next send once the cause is fixed. One with no report yet counts as received.
+- Except two delivery failures that a resend does not fix: **131026** (the number cannot receive it) and **131049** (Meta held back a
+  marketing message to that person). For that message, those numbers are left out of "select everyone who has not received it",
+  skipped in a batch with the reason, shown with a "Can't deliver (code)" chip, and counted under "not sent again" in Who has it.
+  Ticking "Send again" still sends. Other failures (131042 payment, 130472 experiment and so on) stay on the list. Added in Dec 2026
+  after the Christmas offer was resent up to eight times to such numbers, every send accepted and none delivered.
 - Inactive customers and customers with an unusable phone number are skipped.
 - Every attempt is recorded in `WhatsappOutreach` (who, which message, who sent it, the result) and listed under "Recent messages".
 - "Sent" means Meta accepted the message, not that the phone received it. A rejection (template not approved, number not on
