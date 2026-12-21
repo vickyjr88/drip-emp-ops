@@ -18,6 +18,7 @@ import { formatKes } from '../lib/shop';
 import { trackAddToCart as trackMetaAddToCart } from '../lib/meta-pixel';
 import { trackAddToCart as trackXAddToCart } from '../lib/x-pixel';
 import { trackAddToCart as trackTikTokAddToCart } from '../lib/tiktok-pixel';
+import { trackGa4AddToCart } from '../lib/ga';
 import {
   EDITION_LABELS, LEAGUES, type KitClub, type KitConfig, type KitProduct, type SavedDesign,
 } from '../lib/kits';
@@ -307,6 +308,7 @@ export function DesignCenter({ config, clubs, kits, initial }: { config: KitConf
       trackMetaAddToCart(track);
       trackXAddToCart(track);
       trackTikTokAddToCart(track);
+      trackGa4AddToCart({ sku: variant.sku, name: product.name, size: variant.size ?? variant.name, priceKes: unit, quantity });
       setAdded({ token });
     } catch (e: any) {
       setError(e.message || 'Something went wrong. Please try again.');

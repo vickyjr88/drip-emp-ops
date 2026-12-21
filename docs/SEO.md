@@ -85,6 +85,26 @@ Matching is on the brand field (any spelling or spacing: "PATEKPHILIPPE", "Off-W
 does not match. "Lora Piano" (a near-spelling of Loro Piana) was added on 2026-12-21, so "Lora Piano Ladies Loafers" is treated the same way. To add a name, add it to
 `RESTRICTED_BRANDS` and to `backend/test/brand-policy.test.ts`.
 
+## Google Analytics 4 events
+
+Property 489648592, tag `G-0K7239BRD6` (`NEXT_PUBLIC_GA_MEASUREMENT_ID`), storefront only. Helpers in `web/app/lib/ga.ts`; tests in
+`backend/test/ga4-purchase.test.ts` (`npm run test:ga4`).
+
+| Event | Sent from | Since |
+|---|---|---|
+| `page_view` | the GA tag itself, every page | always |
+| `view_item` | shoe and watch product pages, once per landing | 2026-12-22 |
+| `add_to_cart` | shoe, watch and kit/design pages | 2026-12-22 |
+| `begin_checkout` | the cart (which is the checkout form), once per visit, value before voucher | 2026-12-22 |
+| `purchase` | `/checkout/complete`, once the order shows as paid, once per order | 2026-12-17 |
+
+Why GA showed no shop events from 23 November to 20 December (found 2026-12-22): only `purchase` was ever coded, and it went live on
+17 December at about 19:30 Nairobi time. No storefront checkout was paid between then and 20 December (the next was DE-2026-00262 on the
+21st). The "TEST-GA4-CHECK-..." orders of 17 December were not real: a local browser test that faked the order API and blocked every
+request to Google, so nothing could reach GA. Paid "website" orders keyed in by staff in the portal never pass the browser confirmation
+page and so never send `purchase`; the same is true of a customer who pays and closes the tab. Counting those needs a server-side send
+(GA4 Measurement Protocol) with an API secret from GA Admin > Data streams > Measurement Protocol API secrets, which is not set up.
+
 ## IndexNow (Bing and AI search)
 
 `scripts/indexnow.sh` posts every sitemap URL to IndexNow (Bing, Yandex, Seznam, Naver). Bing's index also feeds ChatGPT search and Copilot,

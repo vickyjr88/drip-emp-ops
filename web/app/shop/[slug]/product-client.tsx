@@ -42,6 +42,7 @@ import { useCaptureReferral } from '../../lib/use-capture-referral';
 import { trackAddToCart as trackMetaAddToCart, trackViewContent as trackMetaViewContent } from '../../lib/meta-pixel';
 import { trackAddToCart as trackXAddToCart, trackViewContent as trackXViewContent } from '../../lib/x-pixel';
 import { trackAddToCart as trackTikTokAddToCart, trackViewContent as trackTikTokViewContent } from '../../lib/tiktok-pixel';
+import { trackGa4AddToCart, trackGa4ViewItem } from '../../lib/ga';
 import { ShopProduct, fetchProduct, formatKes, priceLabel } from '../../lib/shop';
 
 export function ProductClient({ product: initialProduct }: { product: ShopProduct }) {
@@ -118,6 +119,7 @@ export function ProductClient({ product: initialProduct }: { product: ShopProduc
       contentName: product.name,
       value: product.priceFrom,
     });
+    trackGa4ViewItem({ id: product.id, name: product.name, price: product.priceFrom, brand: product.brand, category: product.category?.name });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [product.id]);
 
@@ -212,6 +214,7 @@ export function ProductClient({ product: initialProduct }: { product: ShopProduc
     trackMetaAddToCart({ contentId: product.id, contentName: label, value: chosen.priceKes });
     trackXAddToCart({ contentId: product.id, contentName: label, value: chosen.priceKes });
     trackTikTokAddToCart({ contentId: product.id, contentName: label, value: chosen.priceKes });
+    trackGa4AddToCart({ sku: chosen.sku, name: product.name, size: chosen.size ?? chosen.name, priceKes: chosen.priceKes });
     // Confirmed in place rather than by yanking the shopper to
     // the cart: most people add a second pair.
     setAdded(true);

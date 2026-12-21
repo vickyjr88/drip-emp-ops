@@ -32,6 +32,7 @@ import { readCapturedAttribution } from '../lib/use-capture-referral';
 import { getSessionId, recordEvent } from '../lib/first-party';
 import { trackInitiateCheckout as trackMetaCheckout } from '../lib/meta-pixel';
 import { trackInitiateCheckout as trackTikTokCheckout } from '../lib/tiktok-pixel';
+import { trackGa4BeginCheckout } from '../lib/ga';
 
 const API = (process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:3100').replace(/\/$/, '');
 /**
@@ -177,6 +178,7 @@ export function CartClient() {
     recordEvent('VIEW_CART');
     trackMetaCheckout({ value: subtotal, numItems: cart.count });
     trackTikTokCheckout({ value: subtotal, numItems: cart.count });
+    trackGa4BeginCheckout(cart.lines, subtotal);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cart.ready, cart.lines.length]);
 
