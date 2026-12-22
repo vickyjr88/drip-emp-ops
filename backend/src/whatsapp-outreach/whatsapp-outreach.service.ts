@@ -51,6 +51,41 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
  */
 export const RECEIVED: Prisma.WhatsappOutreachWhereInput = { status: 'SENT', OR: [{ delivery: null }, { delivery: { not: 'failed' } }] };
 
+/**
+ * Meta delivery failures where sending the same message to the same number again does not help: 131026 (the number cannot
+ * receive it, usually not on WhatsApp) and 131049 (Meta held back a marketing message to that person). In Dec 2026 the
+ * Christmas offer was resent up to eight times to such numbers, each send accepted and paid for, none delivered. These
+ * numbers are left out of "everyone who has not had it" and skipped in a batch unless staff force it.
+ */
+export const NO_RESEND_CODES = ['131026', '131049'] as const;
+export const UNDELIVERABLE: Prisma.WhatsappOutreachWhereInput = {
+  status: 'SENT',
+  delivery: 'failed',
+  OR: NO_RESEND_CODES.map((code) => ({ deliveryError: { startsWith: code } })),
+};
+/** Received, or failed in a way that a resend will not fix: either way, not picked again for the same message. */
+export const SETTLED: Prisma.WhatsappOutreachWhereInput = { OR: [RECEIVED, UNDELIVERABLE] };
+
+/** The code of a no-resend failure (131026 or 131049), or null when the row counts as received. */
+export function noResendCode(row: { delivery?: string | null; deliveryError?: string | null }): string | null {
+  if (row.delivery !== 'failed') return null;
+  return NO_RESEND_CODES.find((code) => row.deliveryError?.startsWith(code)) ?? null;
+}
+
+/** Why a settled message is not sent again, as shown in the batch results. */
+export function settledDetail(code: string | null): string {
+  if (code === '131026') return "Meta can't deliver to this number (131026); not resent";
+  if (code === '131049') return 'Meta held it back to limit marketing to this number (131049); not resent';
+  return 'Already sent';
+}
+
+/** Adds rows to a phone-or-id map of settled messages; a received row (code null) wins over a failed one. */
+function addSettled(out: Map<string, string | null>, key: string | null, row: { delivery?: string | null; deliveryError?: string | null }) {
+  if (!key) return;
+  const code = noResendCode(row);
+  if (!out.has(key) || code === null) out.set(key, code);
+}
+
 @Injectable()
 export class WhatsAppOutreachService {
   private readonly logger = new Logger(WhatsAppOutreachService.name);
@@ -159,15 +194,40 @@ export class WhatsAppOutreachService {
       entry[row.kind as OutreachKind] = row._max.createdAt;
       lastSent.set(row.customerId, entry);
     }
-    return { ...page, items: page.items.map((c) => ({ ...c, sent: lastSent.get(c.id) ?? {} })) };
+    const blocked = await this.undeliverableBy('customerId', { customerId: { in: page.items.map((c) => c.id) } });
+    return { ...page, items: page.items.map((c) => ({ ...c, sent: lastSent.get(c.id) ?? {}, undeliverable: blocked.get(c.id) ?? {} })) };
   }
 
-  /** Every matching customer who has not yet received `kind`, so staff can message "everyone who hasn't had it". */
+  /**
+   * For each record on the page, the messages that failed with a no-resend code (131026, 131049), with that code. A message
+   * later received shows as received instead: the screen checks `sent` first.
+   */
+  private async undeliverableBy(key: 'customerId' | 'phone', where: Prisma.WhatsappOutreachWhereInput) {
+    const rows = await this.prisma.whatsappOutreach.findMany({
+      where: { ...where, ...UNDELIVERABLE },
+      select: { customerId: true, phone: true, kind: true, delivery: true, deliveryError: true },
+    });
+    const out = new Map<string, Partial<Record<OutreachKind, string>>>();
+    for (const row of rows) {
+      const id = row[key];
+      const code = noResendCode(row);
+      if (!id || !code) continue;
+      const entry = out.get(id) ?? {};
+      entry[row.kind as OutreachKind] = code;
+      out.set(id, entry);
+    }
+    return out;
+  }
+
+  /**
+   * Every matching customer who has not yet received `kind`, so staff can message "everyone who hasn't had it". A customer
+   * whose message failed with 131026 or 131049 is left out: a resend would be paid for and fail the same way.
+   */
   async unsentIds(kind: OutreachKind, search?: string) {
     const where: Prisma.CustomerWhereInput = {
       isActive: true,
       phone: { not: '' },
-      whatsappOutreach: { none: { kind, ...RECEIVED } },
+      whatsappOutreach: { none: { kind, ...SETTLED } },
       ...searchOr(search, (term) => containsAny(['firstName', 'lastName', 'email', 'phone'], term)),
     };
     const rows = await this.prisma.customer.findMany({
@@ -197,16 +257,15 @@ export class WhatsAppOutreachService {
       select: { id: true, firstName: true, lastName: true, phone: true, isActive: true, priceTier: true },
     });
     const byId = new Map(customers.map((c) => [c.id, c]));
-    const already = params.force
-      ? new Set<string>()
-      : new Set(
-          (
-            await this.prisma.whatsappOutreach.findMany({
-              where: { customerId: { in: ids }, kind: params.kind, ...RECEIVED },
-              select: { customerId: true },
-            })
-          ).map((r) => r.customerId as string),
-        );
+    // Who already has it, or failed in a way a resend will not fix (131026, 131049), with the reason to show.
+    const already = new Map<string, string | null>();
+    if (!params.force) {
+      const rows = await this.prisma.whatsappOutreach.findMany({
+        where: { customerId: { in: ids }, kind: params.kind, ...SETTLED },
+        select: { customerId: true, delivery: true, deliveryError: true },
+      });
+      for (const r of rows) addSettled(already, r.customerId, r);
+    }
 
     const results: OutreachResult[] = [];
     for (const id of ids) {
@@ -226,7 +285,7 @@ export class WhatsAppOutreachService {
         continue;
       }
       if (already.has(id)) {
-        results.push({ customerId: id, name, phone, outcome: 'SKIPPED', detail: 'Already sent' });
+        results.push({ customerId: id, name, phone, outcome: 'SKIPPED', detail: settledDetail(already.get(id) ?? null) });
         continue;
       }
       // Someone who replied STOP is not messaged by anything, including a batch picked here.
@@ -332,13 +391,18 @@ export class WhatsAppOutreachService {
     return { subscribed: true, ...searchOr(search, (term) => containsAny(['name', 'phone'], term)) };
   }
 
-  /** Phone numbers (WhatsApp digits) that already received `kind`, whoever sent it and to whichever record. */
-  private async receivedPhones(kind: OutreachKind, phones?: string[]): Promise<Set<string>> {
+  /**
+   * Phone numbers (WhatsApp digits) not to pick again for `kind`, whoever sent it and to whichever record: those that received
+   * it, and those where it failed with 131026 or 131049. The value is that code, or null when the number received it.
+   */
+  private async settledPhones(kind: OutreachKind, phones?: string[]): Promise<Map<string, string | null>> {
     const rows = await this.prisma.whatsappOutreach.findMany({
-      where: { kind, ...RECEIVED, ...(phones ? { phone: { in: phones } } : {}) },
-      select: { phone: true },
+      where: { kind, ...SETTLED, ...(phones ? { phone: { in: phones } } : {}) },
+      select: { phone: true, delivery: true, deliveryError: true },
     });
-    return new Set(rows.map((r) => r.phone));
+    const out = new Map<string, string | null>();
+    for (const r of rows) addSettled(out, r.phone, r);
+    return out;
   }
 
   /** Last-9-digit keys of resellers, wholesalers and suppliers: never sent marketing, even if their contact row says subscribed. */
@@ -382,14 +446,15 @@ export class WhatsAppOutreachService {
       entry[row.kind as OutreachKind] = row._max.createdAt;
       lastSent.set(row.phone, entry);
     }
-    return { ...page, items: page.items.map((c) => ({ ...c, sent: lastSent.get(c.phone) ?? {} })) };
+    const blocked = await this.undeliverableBy('phone', { phone: { in: page.items.map((c) => c.phone) } });
+    return { ...page, items: page.items.map((c) => ({ ...c, sent: lastSent.get(c.phone) ?? {}, undeliverable: blocked.get(c.phone) ?? {} })) };
   }
 
   /** Every subscribed contact who has not received `kind`, for "select everyone who has not received it". */
   async contactUnsentIds(kind: OutreachKind, search?: string) {
     const [rows, received] = await Promise.all([
       this.prisma.whatsappContact.findMany({ where: this.contactWhere(search), orderBy: [{ subscribedAt: 'desc' }, { id: 'asc' }], select: { id: true, phone: true } }),
-      this.receivedPhones(kind),
+      this.settledPhones(kind),
     ]);
     const ids = rows.filter((r) => !received.has(r.phone)).map((r) => r.id);
     return { ids: ids.slice(0, MAX_UNSENT_IDS), capped: ids.length > MAX_UNSENT_IDS };
@@ -414,7 +479,7 @@ export class WhatsAppOutreachService {
       select: { id: true, phone: true, name: true, subscribed: true, unsubscribedReason: true },
     });
     const byId = new Map(contacts.map((c) => [c.id, c]));
-    const already = params.force ? new Set<string>() : await this.receivedPhones(params.kind, contacts.map((c) => c.phone));
+    const already = params.force ? new Map<string, string | null>() : await this.settledPhones(params.kind, contacts.map((c) => c.phone));
     const trade = await this.tradeKeys();
 
     const results: ContactOutreachResult[] = [];
@@ -439,7 +504,8 @@ export class WhatsAppOutreachService {
         continue;
       }
       if (already.has(phone) || already.has(contact.phone)) {
-        results.push({ contactId: id, name, phone, outcome: 'SKIPPED', detail: 'Already sent' });
+        const code = already.has(phone) ? already.get(phone) : already.get(contact.phone);
+        results.push({ contactId: id, name, phone, outcome: 'SKIPPED', detail: settledDetail(code ?? null) });
         continue;
       }
       if (await this.repliedStop(phone)) {
@@ -541,19 +607,24 @@ export class WhatsAppOutreachService {
     return out;
   }
 
-  /** How many of each audience have this message, and how many could still be sent it (the same rules as "select everyone who has not"). */
+  /**
+   * How many of each audience have this message, how many could still be sent it (the same rules as "select everyone who has
+   * not"), and how many are not sent it again because it failed with 131026 or 131049.
+   */
   private async coverage(kind: OutreachKind) {
     const customerBase: Prisma.CustomerWhereInput = { isActive: true, phone: { not: '' } };
-    const [customers, customersLeft, contacts, received] = await Promise.all([
+    const [customers, customersNotReached, customersLeft, contacts, settled] = await Promise.all([
       this.prisma.customer.count({ where: customerBase }),
       this.prisma.customer.count({ where: { ...customerBase, whatsappOutreach: { none: { kind, ...RECEIVED } } } }),
+      this.prisma.customer.count({ where: { ...customerBase, whatsappOutreach: { none: { kind, ...SETTLED } } } }),
       this.prisma.whatsappContact.findMany({ where: this.contactWhere(), select: { phone: true } }),
-      this.receivedPhones(kind),
+      this.settledPhones(kind),
     ]);
-    const contactsLeft = contacts.filter((c) => !received.has(c.phone)).length;
+    const contactsReached = contacts.filter((c) => settled.has(c.phone) && settled.get(c.phone) === null).length;
+    const contactsLeft = contacts.filter((c) => !settled.has(c.phone)).length;
     return {
-      customers: { total: customers, reached: customers - customersLeft, left: customersLeft },
-      contacts: { total: contacts.length, reached: contacts.length - contactsLeft, left: contactsLeft },
+      customers: { total: customers, reached: customers - customersNotReached, left: customersLeft, undeliverable: customersNotReached - customersLeft },
+      contacts: { total: contacts.length, reached: contactsReached, left: contactsLeft, undeliverable: contacts.length - contactsReached - contactsLeft },
     };
   }
 

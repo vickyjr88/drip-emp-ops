@@ -28,11 +28,12 @@ type KindStatus = { kind: Kind; label: string; template: string; link: string | 
 type Offer = { code: string; endsAt: string | null; live: boolean };
 type Status = { configured: boolean; kinds: KindStatus[]; offers?: Partial<Record<Kind, Offer>>; sendWindowOpen?: boolean; dailyCap?: number; sentToday?: number };
 type Tab = 'results' | 'send' | 'activity';
-type ContactRecipient = { id: string; phone: string; name: string | null; subscribedAt: string; lastMessageAt: string; sent: Partial<Record<Kind, string>> };
-type Row = { id: string; title: string; sub: string; sent: Partial<Record<Kind, string>> };
+type ContactRecipient = { id: string; phone: string; name: string | null; subscribedAt: string; lastMessageAt: string; sent: Partial<Record<Kind, string>>; undeliverable?: Partial<Record<Kind, string>> };
+/** undeliverable: messages Meta failed with 131026 or 131049, by code. They are not sent again unless forced. */
+type Row = { id: string; title: string; sub: string; sent: Partial<Record<Kind, string>>; undeliverable: Partial<Record<Kind, string>> };
 type Recipient = {
   id: string; firstName: string; lastName: string; email: string; phone: string;
-  createdAt: string; sent: Partial<Record<Kind, string>>;
+  createdAt: string; sent: Partial<Record<Kind, string>>; undeliverable?: Partial<Record<Kind, string>>;
 };
 type SendResult = { customerId?: string; contactId?: string; name: string; phone: string | null; outcome: 'SENT' | 'FAILED' | 'SKIPPED'; detail?: string };
 type Totals = { sent: number; failed: number; skipped: number; problems: SendResult[]; label: string; stopped?: boolean };
@@ -231,8 +232,8 @@ export default function OutreachPage() {
   const rows: Row[] = useMemo(
     () =>
       audience === 'customers'
-        ? pager.items.map((r) => ({ id: r.id, title: `${r.firstName} ${r.lastName}`.trim() || r.email, sub: [r.phone, r.email].filter(Boolean).join(' · '), sent: r.sent }))
-        : contactPager.items.map((c) => ({ id: c.id, title: c.name || c.phone, sub: `${c.phone} · subscribed ${formatDateTime(c.subscribedAt)}`, sent: c.sent })),
+        ? pager.items.map((r) => ({ id: r.id, title: `${r.firstName} ${r.lastName}`.trim() || r.email, sub: [r.phone, r.email].filter(Boolean).join(' · '), sent: r.sent, undeliverable: r.undeliverable ?? {} }))
+        : contactPager.items.map((c) => ({ id: c.id, title: c.name || c.phone, sub: `${c.phone} · subscribed ${formatDateTime(c.subscribedAt)}`, sent: c.sent, undeliverable: c.undeliverable ?? {} })),
     [audience, pager.items, contactPager.items],
   );
   const noun = audience === 'customers' ? 'customer' : 'contact';
@@ -254,7 +255,7 @@ export default function OutreachPage() {
     return next;
   });
 
-  const selectPage = () => setSelected((prev) => new Set(Array.from(prev).concat(rows.filter((r) => !r.sent[kind] || force).map((r) => r.id))));
+  const selectPage = () => setSelected((prev) => new Set(Array.from(prev).concat(rows.filter((r) => (!r.sent[kind] && !r.undeliverable[kind]) || force).map((r) => r.id))));
 
   const selectUnsentFor = useCallback(async (forKind: Kind, forAudience: Audience, search?: string) => {
     if (!token) return;
@@ -503,9 +504,10 @@ export default function OutreachPage() {
                     <div className="ow-people" style={{ opacity: activePager.loading ? 0.6 : 1 }}>
                       {rows.map((r) => {
                         const had = Boolean(r.sent[kind]);
+                        const blockedCode = had ? undefined : r.undeliverable[kind];
                         const on = selected.has(r.id);
                         return (
-                          <label key={r.id} className={`ow-person${on ? ' is-on' : ''}${had && !force ? ' is-had' : ''}`}>
+                          <label key={r.id} className={`ow-person${on ? ' is-on' : ''}${(had || blockedCode) && !force ? ' is-had' : ''}`}>
                             <input type="checkbox" checked={on} onChange={() => toggle(r.id)} />
                             <div style={{ minWidth: 0 }}>
                               <div className="ow-person-name">{r.title}</div>
@@ -513,6 +515,11 @@ export default function OutreachPage() {
                             </div>
                             <div className="ow-person-chips">
                               {had ? <span className="portal-chip is-dense is-active" title={`Sent ${formatDateTime(r.sent[kind])}`}>Has it</span> : null}
+                              {blockedCode ? (
+                                <span className="portal-chip is-dense is-muted" title={blockedCode === '131026' ? "Meta reported this number can't receive it (131026). Not sent again unless you force it." : 'Meta held it back to limit marketing to this number (131049). Not sent again unless you force it.'}>
+                                  Can't deliver ({blockedCode})
+                                </span>
+                              ) : null}
                               {(Object.keys(SHORT) as Kind[]).filter((k) => k !== kind && r.sent[k]).map((k) => (
                                 <span key={k} className="portal-chip is-dense is-muted" title={`Sent ${formatDateTime(r.sent[k])}`}>{SHORT[k]}</span>
                               ))}

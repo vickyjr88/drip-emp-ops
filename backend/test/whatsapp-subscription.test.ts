@@ -496,6 +496,70 @@ db('a message Meta accepted but later reported as failed does not count as recei
   }
 });
 
+// --- failures a resend will not fix (131026, 131049) -----------------------------------------------------------------
+
+db('a number whose message failed with 131026 or 131049 is not picked again for that message, unless forced; other failures are', async () => {
+  const w = await world();
+  try {
+    const mk = (n: number) => w.prisma.customer.create({ data: { firstName: `Nr${n}`, lastName: 'Noresend', email: `wa-test-nr${n}-${Date.now()}@example.test`, phone: `+${PREFIX}0030${n}` } });
+    const [cant, held, payment, later, never] = await Promise.all([mk(1), mk(2), mk(3), mk(4), mk(5)]);
+    let i = 0;
+    const log = (c: { id: string; phone: string } | null, phone: string, delivery: string | null, deliveryError: string | null, kind = 'APP') =>
+      w.prisma.whatsappOutreach.create({ data: { customerId: c?.id, phone, kind, template: 't', status: 'SENT', delivery, deliveryError, messageId: `wamid.TESTNR${++i}`, triggeredBy: 't' } });
+    const digits = (c: { phone: string }) => c.phone.replace('+', '');
+    await log(cant, digits(cant), 'failed', '131026: Message undeliverable');
+    await log(held, digits(held), 'failed', '131049: This message was not delivered to maintain healthy ecosystem engagement.');
+    await log(payment, digits(payment), 'failed', '131042: Business eligibility payment issue');
+    await log(later, digits(later), 'failed', '131026: Message undeliverable');
+    await log(later, digits(later), 'read', null);
+    // A 131026 for a different message does not block this one.
+    await log(never, digits(never), 'failed', '131026: Message undeliverable', 'GROUP');
+
+    // "Everyone who has not had it": the payment failure and the never-sent are still owed it; 131026, 131049 and the received are not.
+    assert.deepEqual(new Set((await w.outreach.unsentIds('APP', 'Noresend')).ids), new Set([payment.id, never.id]));
+
+    const out = await w.outreach.send({ kind: 'APP', customerIds: [cant.id, held.id, payment.id, later.id, never.id], triggeredBy: 't' });
+    const detail = (id: string) => out.results.find((r) => r.customerId === id)!;
+    assert.deepEqual([out.sent, out.skipped], [2, 3]);
+    assert.deepEqual([detail(cant.id).outcome, detail(cant.id).detail], ['SKIPPED', "Meta can't deliver to this number (131026); not resent"]);
+    assert.deepEqual([detail(held.id).outcome, detail(held.id).detail], ['SKIPPED', 'Meta held it back to limit marketing to this number (131049); not resent']);
+    assert.deepEqual([detail(later.id).outcome, detail(later.id).detail], ['SKIPPED', 'Already sent']);
+    assert.equal(detail(payment.id).outcome, 'SENT');
+    assert.equal(detail(never.id).outcome, 'SENT');
+    assert.deepEqual(new Set(w.templates.map((t) => t.to)), new Set([digits(payment), digits(never)]));
+
+    // Staff can still force it.
+    const forced = await w.outreach.send({ kind: 'APP', customerIds: [cant.id], force: true, triggeredBy: 't' });
+    assert.equal(forced.sent, 1);
+
+    // The list shows why: 131026 against APP for the blocked one, nothing for the one who later received it.
+    const page = await w.outreach.recipients({ search: 'Noresend', take: 50 });
+    const row = (id: string) => page.items.find((r: any) => r.id === id) as any;
+    assert.deepEqual(row(held.id).undeliverable, { APP: '131049' });
+    assert.ok(row(later.id).sent.APP);
+    assert.deepEqual(row(payment.id).undeliverable, {});
+
+    // The same rule for people who messaged the shop, by phone number.
+    const contact = (n: number) => w.prisma.whatsappContact.create({ data: { phone: `${PREFIX}0031${n}`, name: `C${n}` } });
+    const [cc, ok] = await Promise.all([contact(1), contact(2)]);
+    await log(null, cc.phone, 'failed', '131049: held back');
+    const unsent = (await w.outreach.contactUnsentIds('APP')).ids;
+    assert.ok(unsent.includes(ok.id));
+    assert.ok(!unsent.includes(cc.id));
+    const before = w.templates.length;
+    const toContacts = await w.outreach.sendToContacts({ kind: 'APP', contactIds: [cc.id, ok.id], triggeredBy: 't', now: inWindow() });
+    assert.deepEqual(toContacts.results.map((r) => [r.contactId, r.outcome]), [[cc.id, 'SKIPPED'], [ok.id, 'SENT']]);
+    assert.match(toContacts.results[0].detail ?? '', /131049/);
+    assert.equal(w.templates.length, before + 1);
+    const contactPage = await w.outreach.contactRecipients({ search: `${PREFIX}0031`, take: 50 });
+    assert.deepEqual((contactPage.items.find((c: any) => c.id === cc.id) as any).undeliverable, { APP: '131049' });
+  } finally {
+    await w.prisma.customer.deleteMany({ where: { email: { startsWith: 'wa-test-nr' } } });
+    await w.cleanup();
+    await w.prisma.$disconnect();
+  }
+});
+
 // --- accepted is not arrived: the sequence goes back a step ------------------------------------------------------------
 
 db('when WhatsApp later reports an onboarding message failed, the person goes back to that step: payment problems retry in 6 hours without counting against them, other failures in a day and count', async () => {
