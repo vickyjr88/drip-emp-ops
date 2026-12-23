@@ -343,11 +343,12 @@ export default function CustomerDetailClient({ customerId }: { customerId: strin
 
 
           <div className="portal-stack-grid">
+            {/* For a reseller or wholesaler, what they owe the store comes first. */}
+            {customer.priceTier !== 'RETAIL' && hasPermission(profile, 'consignment.read') ? <ConsignmentInsights token={token} customerId={customer.id} title="Consignment account" /> : null}
+
             {hasPermission(profile, 'order.read') ? (
               <CustomerInsights customerId={customer.id} token={token} customerName={`${customer.firstName} ${customer.lastName}`} />
             ) : null}
-
-            {customer.priceTier !== 'RETAIL' && hasPermission(profile, 'consignment.read') ? <ConsignmentInsights token={token} customerId={customer.id} /> : null}
 
             <div className="portal-detail-grid">
               <CollapseCard title="Contact & Identity" summary={customer.phone} defaultOpen>

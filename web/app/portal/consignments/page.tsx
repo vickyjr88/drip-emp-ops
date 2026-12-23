@@ -17,6 +17,7 @@ import { ListExport } from '../components/list-export';
 import { FilterFold, RowActions } from '../components/mobile-bits';
 import { ListThumb } from '../components/list-thumb';
 import { usePortalDialog } from '../components/portal-dialog';
+import { ConsignmentInsights } from '../components/consignment-insights';
 import { useErrorState, useFeedbackState } from '../components/notifications';
 import {
   AuthProfile, TOKEN_KEY, apiRequest, canReadRbacFor, formatMoney, hasPermission, loadProfile, roleLabelFor,
@@ -177,6 +178,9 @@ export default function ConsignmentsPage() {
                 <span className="portal-stat-note">past their due date</span>
               </article>
             </div>
+
+            {/* Opened by choice: the list below is what most visits are for. */}
+            <ConsignmentInsights token={token} title="Analytics" defaultOpen={false} />
 
             <article className="portal-card" data-tour="consignments.list">
               <div className="portal-card-header-row">
