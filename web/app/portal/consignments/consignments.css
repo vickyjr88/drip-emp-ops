@@ -12,6 +12,17 @@
 /* Six figures sit better in threes. */
 .srp-tiles.con-tiles { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 
+/* Analytics: what is owed, and for how long. */
+.con-owed { color: #a11a1a; }
+.con-exposure { margin: 10px 0 0; font-size: 13px; }
+.con-h-note { font-size: 12px; font-weight: 400; margin-left: 6px; }
+.con-aging { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-width: 640px; }
+.con-aging li { display: grid; grid-template-columns: 130px minmax(0, 1fr) auto; gap: 10px; align-items: center; font-size: 13px; }
+.con-aging-bar { height: 10px; background: #f0f0f2; border-radius: 5px; overflow: hidden; }
+.con-aging-bar > span { display: block; height: 100%; background: #5a617f; border-radius: 5px; }
+.con-aging li.is-late .con-aging-bar > span { background: #c0392b; }
+.con-aging-value { text-align: right; white-space: nowrap; }
+
 /* Reporting back: for each item, how many sold and how many came home. */
 .con-report { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
 .con-report-line { border: 1px solid var(--eef-border); border-radius: 8px; padding: 12px; display: grid; gap: 12px; background: #fff; }
@@ -28,4 +39,5 @@
   .con-actions > * { flex: 1 1 100%; }
   .con-report-controls > .pline-price { flex: 1 1 100%; }
   .con-report-controls .pline-price input { width: 100%; }
+  .con-aging li { grid-template-columns: 96px minmax(0, 1fr) auto; gap: 8px; }
 }

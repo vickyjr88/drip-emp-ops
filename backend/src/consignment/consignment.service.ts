@@ -6,7 +6,7 @@ import { AlertsService } from '../alerts/alerts.service';
 import { CreateConsignmentDto, ReturnConsignmentDto, SellConsignmentDto } from './dto/consignment.dto';
 import { ConsignmentQueryDto } from './dto/consignment-query.dto';
 import { ConsignmentAnalyticsQueryDto } from './dto/consignment-analytics-query.dto';
-import { PickupFact, byProduct, byReseller, figures, heldOn, pickupMoney } from './consignment.metrics';
+import { PickupFact, aging, byProduct, byReseller, figures, heldOn, pickupMoney } from './consignment.metrics';
 import { customerDisplayName } from '../customer/customer-name';
 import { nextReference, retryOnDuplicateReference } from '../common/next-reference';
 import { containsAny, paginate, searchOr } from '../common/pagination.util';
@@ -17,8 +17,6 @@ import { windowForDate } from '../daily-report/daily-report.window';
 
 /** The agreed holding period before unsold stock is due back. */
 export const HOLDING_DAYS = 3;
-
-const CLOSED_ORDERS = ['CANCELLED', 'REFUNDED'] as const;
 
 const ORDERS_SELECT = {
   select: {
@@ -59,10 +57,10 @@ function imageOf(product: { featuredImageUrl: string | null; imageUrls: Prisma.J
   return product.featuredImageUrl || gallery[0] || null;
 }
 
-const moneyOf = (row: { soldValue: Prisma.Decimal; amountPaid: Prisma.Decimal; orders: Array<{ status: string; total: Prisma.Decimal; amountPaid: Prisma.Decimal }> }) => ({
+const moneyOf = (row: { soldValue: Prisma.Decimal; amountPaid: Prisma.Decimal; orders: Array<{ status: string; total: Prisma.Decimal; amountPaid: Prisma.Decimal; placedAt?: Date }> }) => ({
   soldValue: num(row.soldValue),
   amountPaid: num(row.amountPaid),
-  orders: row.orders.map((o) => ({ status: o.status, total: num(o.total), amountPaid: num(o.amountPaid) })),
+  orders: row.orders.map((o) => ({ status: o.status, total: num(o.total), amountPaid: num(o.amountPaid), placedAt: o.placedAt })),
 });
 
 @Injectable()
@@ -441,7 +439,7 @@ export class ConsignmentService {
   /** Totals for the cards at the top of the screen: what is out and owed right now. */
   async stats() {
     const now = new Date();
-    const [open, overdueCount, legacy, orders] = await Promise.all([
+    const [open, overdueCount, money] = await Promise.all([
       this.prisma.consignment.findMany({
         where: { status: ConsignmentStatus.OPEN },
         select: { lines: { select: { quantityOut: true, quantitySold: true, quantityReturned: true, unitPrice: true } } },
@@ -449,10 +447,9 @@ export class ConsignmentService {
       this.prisma.consignment.count({
         where: { status: ConsignmentStatus.OPEN, dueDate: { lt: now } },
       }),
-      this.prisma.consignment.aggregate({ _sum: { soldValue: true, amountPaid: true } }),
-      this.prisma.order.aggregate({
-        where: { consignmentId: { not: null }, status: { notIn: [...CLOSED_ORDERS] } },
-        _sum: { total: true, amountPaid: true },
+      // Per pickup and per order, the same way the analytics count it, so an overpaid order never hides another that is owing.
+      this.prisma.consignment.findMany({
+        select: { soldValue: true, amountPaid: true, orders: { select: { status: true, total: true, amountPaid: true } } },
       }),
     ]);
 
@@ -461,7 +458,7 @@ export class ConsignmentService {
       openPickups: open.length,
       unitsHeld: lines.reduce((sum, line) => sum + heldOn(line), 0),
       valueOut: lines.reduce((sum, line) => sum + heldOn(line) * num(line.unitPrice), 0),
-      owed: num(legacy._sum.soldValue) - num(legacy._sum.amountPaid) + num(orders._sum.total) - num(orders._sum.amountPaid),
+      owed: Math.round(money.reduce((sum, row) => sum + pickupMoney(moneyOf(row)).owed, 0) * 100) / 100,
       overdue: overdueCount,
     };
   }
@@ -537,6 +534,7 @@ export class ConsignmentService {
       from: from ?? null,
       to: to ?? null,
       summary: figures(facts, now),
+      aging: aging(facts, now),
       resellers: byReseller(facts, now),
       products: byProduct(facts),
       pickups: customerId ? rows.slice(0, 100).map((row) => this.decorate(row, now)) : [],

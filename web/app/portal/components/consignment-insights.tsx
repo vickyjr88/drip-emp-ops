@@ -3,7 +3,8 @@
 /**
  * How consignments turn out: what was taken to be shown, how much of it sold, what came back and what is still owed. For one reseller
  * or wholesaler, or across all of them with each ranked. Figures come from GET /consignments/analytics, for the pickups taken in the
- * period chosen.
+ * period chosen. Money is valued at the agreed tier price: consigned, sold, returned, paid, owed (sold, not yet paid) and still out,
+ * with what is owed split by age.
  */
 
 import Link from 'next/link';
@@ -18,11 +19,17 @@ import '../consignments/consignments.css';
 
 type Figures = {
   pickups: number; openPickups: number; notSoldPickups: number; pairsTaken: number; pairsSold: number; pairsReturned: number; pairsLost: number; pairsOut: number;
-  sellThrough: number | null; valueTaken: number; valueOut: number; valueSold: number; collected: number; owed: number; overdue: number; averageDaysToClose: number | null;
+  sellThrough: number | null; valueTaken: number; valueOut: number; valueSold: number; valueReturned: number; valueWrittenOff: number; collected: number; owed: number;
+  exposure: number; oldestUnpaidDays: number | null; overdue: number; averageDaysToClose: number | null;
 };
+type AgingRow = { key: string; label: string; amount: number; debts: number };
 type ResellerRow = Figures & { id: string; name: string; code: string | null; priceTier: string; phone: string; lastPickupAt: string };
 type ProductRow = { productId: string; name: string; imageUrl: string | null; taken: number; sold: number; returned: number; out: number };
-type Analytics = { summary: Figures; resellers: ResellerRow[]; products: ProductRow[]; pickups: Consignment[] };
+type Analytics = { summary: Figures; aging: AgingRow[]; resellers: ResellerRow[]; products: ProductRow[]; pickups: Consignment[] };
+
+/** How many of a customer's pickups to list; the rest are one tap away on the consignments screen. */
+const RECENT_PICKUPS = 10;
+const days = (n: number) => `${n} day${n === 1 ? '' : 's'}`;
 
 type Period = 'all' | '30' | '90' | 'month' | 'custom';
 const PERIODS: Array<[Period, string]> = [['all', 'All time'], ['30', '30 days'], ['90', '90 days'], ['month', 'This month'], ['custom', 'Custom']];
@@ -69,7 +76,7 @@ export function ConsignmentInsights({ token, customerId, title = 'Consignments',
   const s = data?.summary;
 
   return (
-    <CollapseCard title={title} summary={s ? `${pairs(s.pairsTaken)} · ${rate(s.sellThrough)} sold` : undefined} defaultOpen={defaultOpen} style={{ marginBottom: 16 }}>
+    <CollapseCard title={title} summary={s ? (s.owed > 0 || s.valueOut > 0 ? `${wholeMoney(s.owed)} owed · ${wholeMoney(s.valueOut)} out` : `${pairs(s.pairsTaken)} · ${rate(s.sellThrough)} sold`) : undefined} defaultOpen={defaultOpen} style={{ marginBottom: 16 }}>
       <div className="pchips" role="radiogroup" aria-label="Pickups taken in" style={{ marginBottom: 12 }}>
         {PERIODS.map(([value, label]) => <button key={value} type="button" role="radio" aria-checked={period === value} className={`pchip${period === value ? ' is-on' : ''}`} onClick={() => setPeriod(value)}>{label}</button>)}
       </div>
@@ -91,31 +98,49 @@ export function ConsignmentInsights({ token, customerId, title = 'Consignments',
       ) : (
         <>
           <div className="srp-tiles con-tiles">
-            <Tile label="Pairs taken" value={s.pairsTaken} note={`${s.pickups} pickup${s.pickups === 1 ? '' : 's'} · ${wholeMoney(s.valueTaken)}`} />
-            <Tile label="Sold" value={s.pairsSold} note={s.sellThrough === null ? 'nothing decided yet' : `${rate(s.sellThrough)} of those decided`} />
-            <Tile label="Came back" value={s.pairsReturned} note={s.pairsLost ? `${s.pairsLost} written off` : s.notSoldPickups ? `${s.notSoldPickups} pickup${s.notSoldPickups === 1 ? '' : 's'} sold nothing` : undefined} />
-            <Tile label="Still out" value={s.pairsOut} note={`${wholeMoney(s.valueOut)}${s.overdue ? ` · ${s.overdue} overdue` : ''}`} />
-            <Tile label="Sales" value={wholeMoney(s.valueSold)} note={`${wholeMoney(s.collected)} paid`} />
-            <Tile label="Owing" value={wholeMoney(s.owed)} note={s.averageDaysToClose === null ? undefined : s.averageDaysToClose < 1 ? 'usually settled the same day' : `settled in ${s.averageDaysToClose} days on average`} />
+            <Tile label="Consigned" value={wholeMoney(s.valueTaken)} note={`${pairs(s.pairsTaken)} on ${s.pickups} pickup${s.pickups === 1 ? '' : 's'}`} />
+            <Tile label="Sold" value={wholeMoney(s.valueSold)} note={`${pairs(s.pairsSold)} · ${s.sellThrough === null ? 'nothing decided yet' : `${rate(s.sellThrough)} sell-through`}`} />
+            <Tile label="Returned" value={wholeMoney(s.valueReturned)} note={`${pairs(s.pairsReturned)}${s.pairsLost ? ` · ${s.pairsLost} written off (${wholeMoney(s.valueWrittenOff)})` : ''}`} />
+            <Tile label="Paid" value={wholeMoney(s.collected)} note={s.averageDaysToClose === null ? undefined : s.averageDaysToClose < 1 ? 'usually settled the same day' : `settled in ${s.averageDaysToClose} days on average`} />
+            <Tile label="Owed" value={<span className={s.owed > 0 ? 'con-owed' : undefined}>{wholeMoney(s.owed)}</span>} note={s.oldestUnpaidDays === null ? 'sold, not yet paid' : `oldest unpaid ${days(s.oldestUnpaidDays)}`} />
+            <Tile label="Still out" value={wholeMoney(s.valueOut)} note={`${pairs(s.pairsOut)}${s.overdue ? ` · ${s.overdue} overdue` : ''}`} />
           </div>
+          {s.valueOut > 0 ? (
+            <p className="portal-muted con-exposure">If nothing more comes back: {wholeMoney(s.exposure)} ({wholeMoney(s.owed)} owed + {wholeMoney(s.valueOut)} still out).</p>
+          ) : null}
+
+          <h3>Unpaid, by age</h3>
+          {s.owed > 0 ? (
+            <ul className="con-aging">
+              {data.aging.map((row) => (
+                <li key={row.key} className={row.amount > 0 && row.key !== '0-7' ? 'is-late' : undefined}>
+                  <span className="con-aging-label">{row.label}</span>
+                  <span className="con-aging-bar" aria-hidden="true"><span style={{ width: `${Math.round((row.amount / s.owed) * 100)}%` }} /></span>
+                  <span className="con-aging-value">{row.amount ? wholeMoney(row.amount) : '—'}{row.debts ? <span className="portal-muted"> · {row.debts}</span> : null}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="portal-muted">Nothing is owed for sales{customerId ? '' : ' in this period'}.</p>
+          )}
 
           {!customerId ? (
             <>
-              <h3>By reseller</h3>
+              <h3>By reseller and wholesaler <span className="portal-muted con-h-note">biggest balance first</span></h3>
               <div className="portal-table-wrap">
                 <table className="portal-data-table is-doc is-stack">
-                  <thead><tr><th>Who</th><th>Taken</th><th>Sold</th><th>Came back</th><th>Out</th><th>Sold rate</th><th>Sales</th><th>Owing</th></tr></thead>
+                  <thead><tr><th>Who</th><th>Consigned</th><th>Sold</th><th>Returned</th><th>Paid</th><th>Sell-through</th><th>Still out</th><th>Owed</th></tr></thead>
                   <tbody>
                     {data.resellers.map((row) => (
                       <tr key={row.id}>
-                        <td className="is-title"><Link href={`/portal/resellers/${row.id}`}>{row.name}</Link> <span className="portal-muted">{TIER[row.priceTier]}{row.overdue ? ` · ${row.overdue} overdue` : ''}</span></td>
-                        <td data-label="Pairs taken">{row.pairsTaken}</td>
-                        <td data-label="Sold">{row.pairsSold}</td>
-                        <td data-label="Came back">{row.pairsReturned}</td>
-                        <td data-label="Still out">{row.pairsOut}</td>
-                        <td data-label="Sold rate">{rate(row.sellThrough)}</td>
-                        <td data-label="Sales">{wholeMoney(row.valueSold)}</td>
-                        <td data-label="Owing">{row.owed > 0 ? wholeMoney(row.owed) : '—'}</td>
+                        <td className="is-title"><Link href={`/portal/resellers/${row.id}`}>{row.name}</Link> <span className="portal-muted">{TIER[row.priceTier] ?? row.priceTier}{row.overdue ? ` · ${row.overdue} overdue` : ''}</span></td>
+                        <td data-label="Consigned">{wholeMoney(row.valueTaken)} <span className="portal-muted">· {row.pairsTaken}</span></td>
+                        <td data-label="Sold">{wholeMoney(row.valueSold)} <span className="portal-muted">· {row.pairsSold}</span></td>
+                        <td data-label="Returned">{row.valueReturned ? wholeMoney(row.valueReturned) : '—'}{row.pairsReturned ? <span className="portal-muted"> · {row.pairsReturned}</span> : null}</td>
+                        <td data-label="Paid">{row.collected ? wholeMoney(row.collected) : '—'}</td>
+                        <td data-label="Sell-through">{rate(row.sellThrough)}</td>
+                        <td data-label="Still out">{row.valueOut ? `${wholeMoney(row.valueOut)} · ${row.pairsOut}` : '—'}</td>
+                        <td data-label="Owed">{row.owed > 0 ? <strong className="con-owed">{wholeMoney(row.owed)}</strong> : '—'}{row.oldestUnpaidDays !== null ? <span className="portal-muted"> · {days(row.oldestUnpaidDays)}</span> : null}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -139,9 +164,9 @@ export function ConsignmentInsights({ token, customerId, title = 'Consignments',
 
           {customerId ? (
             <>
-              <h3>Their pickups</h3>
+              <h3>Recent pickups</h3>
               <div className="portal-list-stack">
-                {data.pickups.map((c) => (
+                {data.pickups.slice(0, RECENT_PICKUPS).map((c) => (
                   <div key={c.id} className="portal-record">
                     <div className="portal-list-row">
                       <div>
@@ -154,6 +179,9 @@ export function ConsignmentInsights({ token, customerId, title = 'Consignments',
                   </div>
                 ))}
               </div>
+              {data.pickups.length > RECENT_PICKUPS || s.pickups > RECENT_PICKUPS ? (
+                <p style={{ marginTop: 10 }}><Link href={`/portal/consignments?customer=${customerId}`} className="portal-inline-btn">All {s.pickups} pickups</Link></p>
+              ) : null}
             </>
           ) : null}
         </>
