@@ -125,6 +125,8 @@ model Customer {
   favorites            Favorite[]
   /// Each time they tapped a share button on the Share page (see ShareEvent).
   shareEvents          ShareEvent[]
+  /// Phones running the Drip Emporium app while signed in as this customer (see PushDevice).
+  pushDevices          PushDevice[]
 }
 
 model CustomerDocument {
@@ -2857,6 +2859,82 @@ model AdminAlert {
 
   @@unique([kind, dedupeKey])
   @@index([createdAt])
+}
+
+// --- App push notifications (docs/PUSH-NOTIFICATIONS.md) ------------------------
+
+enum PushPlatform {
+  ANDROID
+  IOS
+}
+
+/// One install of the Drip Emporium app, by its Firebase Cloud Messaging token. Registered by the app on start and whenever the token
+/// changes. customerId is set only from a valid customer session sent with the registration, never from an email in the request body.
+model PushDevice {
+  id            String       @id @default(uuid())
+  token         String       @unique
+  platform      PushPlatform @default(ANDROID)
+  appVersion    String?
+  customer      Customer?    @relation(fields: [customerId], references: [id], onDelete: SetNull)
+  customerId    String?
+  /// The signed-in customer's email at the last registration, from their session. Null when signed out.
+  email         String?
+  /// False once FCM says the token is no longer valid (app removed, data cleared). A later registration turns it back on.
+  active        Boolean      @default(true)
+  failureReason String?
+  createdAt     DateTime     @default(now())
+  lastSeenAt    DateTime     @default(now())
+
+  @@index([customerId])
+  @@index([email])
+  @@index([active])
+}
+
+enum PushKind {
+  /// Sent to the test email's phones, to check a message before a group send.
+  TEST
+  /// Sent to everyone or a segment from Marketing, Push notifications.
+  BROADCAST
+  /// An order status update to the customer who placed it.
+  ORDER
+}
+
+/// Every push sent, and what happened to it.
+model PushCampaign {
+  id          String    @id @default(uuid())
+  kind        PushKind
+  title       String
+  body        String
+  imageUrl    String?
+  link        String?
+  /// "all", a segment key (see push-segments.ts), "test", or "order:<orderNumber>".
+  audience    String
+  /// sha256 of title, body, image and link: a group send needs a confirmed test of exactly this content.
+  contentHash String
+  /// Devices addressed; for the "all" topic, the active devices at the time (FCM does not report a topic's reach).
+  targeted    Int       @default(0)
+  sent        Int       @default(0)
+  failed      Int       @default(0)
+  error       String?
+  /// For a TEST: when the person who sent it said it arrived on their phone. Unlocks group sends of the same content.
+  confirmedAt DateTime?
+  confirmedBy String?
+  createdBy   String
+  createdAt   DateTime  @default(now())
+
+  @@index([kind, createdAt])
+  @@index([contentHash])
+}
+
+/// One row of push settings.
+model PushSetting {
+  id           String   @id @default("singleton")
+  /// Push order status changes (paid, packed, on the way, delivered, cancelled) to the customer's signed-in phones.
+  orderUpdates Boolean  @default(true)
+  /// Whose phones get test pushes. Null means OWNER_EMAIL.
+  testEmail    String?
+  updatedBy    String   @default("system")
+  updatedAt    DateTime @updatedAt
 }
 
 // --- Expenses ----------------------------------------------------------------

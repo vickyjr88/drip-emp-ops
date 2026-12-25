@@ -10,6 +10,7 @@ import { CommissionService } from '../commission/commission.service';
 import { CampaignService } from '../campaign/campaign.service';
 import { XConversionService } from '../x-conversion/x-conversion.service';
 import { Ga4ConversionService } from '../ga4-conversion/ga4-conversion.service';
+import { PushService } from '../push/push.service';
 import { TikTokConversionService } from '../tiktok-conversion/tiktok-conversion.service';
 import { MauticService } from '../mautic/mautic.service';
 import { KitsService } from '../kits/kits.service';
@@ -76,6 +77,7 @@ export class CheckoutService {
     private readonly kits: KitsService,
     @Optional() private readonly alerts?: AlertsService,
     @Optional() private readonly ga4?: Ga4ConversionService,
+    @Optional() private readonly push?: PushService,
   ) {}
 
   /**
@@ -632,6 +634,7 @@ export class CheckoutService {
     // Only on the transition into PAID, not every settle() call this order
     // will ever see -- a part-payment or a webhook replay must not re-notify.
     if (updated.status === OrderStatus.PAID && order.status !== OrderStatus.PAID) {
+      void this.push?.notifyOrderStatus({ orderNumber: updated.orderNumber, customerId: updated.customerId, status: updated.status });
       void this.ownerNotification.notifyOrderPaid({
         orderNumber: updated.orderNumber,
         channel: updated.channel,

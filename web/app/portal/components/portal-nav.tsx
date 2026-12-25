@@ -19,7 +19,7 @@ import {
   Banknote, BarChart3, Bell, BellRing, Boxes, CalendarDays, ClipboardList, FileText, HandCoins, Handshake, Image as ImageIcon, Images, Landmark, LayoutDashboard,
   LayoutGrid, Lightbulb, type LucideIcon, Megaphone, MessageCircle, MessageCircleQuestion, Package, PenLine, PieChart, Plus, Receipt, ScrollText, Search,
   Settings,
-  Share2, ShieldCheck, Shirt, ShoppingCart, Sparkles, Star, Store, Tag, TrendingUp, Upload, UserCog, UserPlus, UsersRound, Wallet, Watch,
+  Share2, ShieldCheck, Shirt, ShoppingCart, Smartphone, Sparkles, Star, Store, Tag, TrendingUp, Upload, UserCog, UserPlus, UsersRound, Wallet, Watch,
 } from 'lucide-react';
 import type { PortalNavKey } from './portal-shell';
 import { useTours } from '../tours/tour-provider';
@@ -66,6 +66,7 @@ export const NAV_GROUPS: NavGroup[] = [
   {
     id: 'marketing', label: 'Marketing', icon: Megaphone, items: [
       { key: 'campaigns', href: '/portal/campaigns', label: 'Campaigns', icon: Megaphone, needs: 'marketing-campaign.read' },
+      { key: 'push', href: '/portal/push', label: 'Push notifications', icon: Smartphone, needs: 'push-campaign.read' },
       { key: 'outreach', href: '/portal/outreach', label: 'WhatsApp Outreach', icon: MessageCircle, needs: 'customer.read' },
       { key: 'statusKit', href: '/portal/status-kit', label: 'WhatsApp Status', icon: Images, needs: 'social-post.read' },
       { key: 'social', href: '/portal/social', label: 'Social Posting', icon: Share2, needs: 'social-post.read' },

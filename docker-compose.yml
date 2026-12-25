@@ -21,6 +21,8 @@ x-web-environment: &web-environment
   INTERNAL_API_BASE_URL: ${INTERNAL_API_BASE_URL:-http://backend:3100}
   NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:3101}
   NEXT_PUBLIC_MEDIA_BASE_URL: ${MEDIA_PUBLIC_BASE_URL:-}
+  # Extra Android signing fingerprints for /.well-known/assetlinks.json, comma-separated (Play's app signing key). docs/PUSH-NOTIFICATIONS.md
+  ANDROID_APP_SHA256: ${ANDROID_APP_SHA256:-}
 
 x-web-healthcheck: &web-healthcheck
   test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3002/ || exit 1"]

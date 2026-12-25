@@ -17,6 +17,7 @@ import { storefrontOrigin } from '../common/storefront-origin';
 import { buildReceipt, Receipt } from '../common/receipt';
 import { realEmail } from '../common/contact-email';
 import { AlertsService } from '../alerts/alerts.service';
+import { PushService } from '../push/push.service';
 import { applyVoucher, normaliseVoucherCode } from '../voucher/voucher.rules';
 import { releaseFromConsignment } from '../consignment/consignment.release';
 
@@ -134,6 +135,7 @@ export class OrderService {
     private readonly xConversion: XConversionService,
     private readonly tiktokConversion: TikTokConversionService,
     @Optional() private readonly alerts?: AlertsService,
+    @Optional() private readonly push?: PushService,
   ) {}
 
   private async nextOrderNumber(tx: Prisma.TransactionClient) {
@@ -389,7 +391,7 @@ export class OrderService {
       await this.posting.postOrderCost(id);
     }
 
-    return this.prisma.order.update({
+    const saved = await this.prisma.order.update({
       where: { id },
       data: {
         status,
@@ -401,6 +403,9 @@ export class OrderService {
       },
       include: INCLUDE,
     });
+    // Tell the customer on their phone, if they use the app signed in. Never awaited: a push must not hold up or fail the change.
+    void this.push?.notifyOrderStatus({ orderNumber: saved.orderNumber, customerId: saved.customerId, status: saved.status });
+    return saved;
   }
 
   /**
@@ -510,6 +515,11 @@ export class OrderService {
 
     // A pickup sale goes straight to Delivered and is not a website conversion, so it is not counted here.
     const transitionedToPaid = updated.status === 'PAID' && order.status !== 'PAID';
+
+    // A pickup sale (straight to Delivered at the till) is not pushed: the customer is standing in the shop.
+    if (transitionedToPaid) {
+      void this.push?.notifyOrderStatus({ orderNumber: updated.orderNumber, customerId: updated.customerId, status: updated.status });
+    }
 
     // WhatsApp orders specifically, per the notification scope -- an in-store
     // walk-in settling at the till is not one of the events worth an email.
