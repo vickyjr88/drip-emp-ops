@@ -1,7 +1,8 @@
+import { GA_CLIENT_ID_PATTERN, GA_SESSION_ID_PATTERN, ORDER_CODE_PATTERN } from '../../whatsapp-order/whatsapp-order-code';
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import {
-  ArrayMinSize, IsArray, IsEmail, IsIn, IsInt, IsNotEmpty, IsOptional, IsString, Matches, Min, ValidateNested,
+  ArrayMaxSize, ArrayMinSize, IsArray, IsEmail, IsIn, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, Matches, Max, MaxLength, Min, ValidateNested,
 } from 'class-validator';
 import { CartLeadSource } from '@prisma/client';
 import { IsValidPhoneNumber } from '../../common/phone.util';
@@ -78,4 +79,13 @@ export class RecordWhatsAppClickDto {
 
   @ApiPropertyOptional() @IsOptional() @IsString() referralCode?: string;
   @ApiPropertyOptional() @IsOptional() @IsString() campaignCode?: string;
+
+  /** The order code written into the message ("WA-7K3QX"), on an "Order on WhatsApp" tap. Stored with the GA ids below. */
+  @ApiPropertyOptional() @IsOptional() @IsString() @Matches(ORDER_CODE_PATTERN) orderCode?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @Matches(GA_CLIENT_ID_PATTERN) gaClientId?: string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @Matches(GA_SESSION_ID_PATTERN) gaSessionId?: string;
+  /** The GA4 event's items; cleaned and cut to size on the server (sanitiseOrderCodeItems). */
+  @ApiPropertyOptional() @IsOptional() @IsArray() @ArrayMaxSize(20) items?: unknown[];
+  @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(0) @Max(10_000_000) valueKes?: number;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(200) productSlug?: string;
 }

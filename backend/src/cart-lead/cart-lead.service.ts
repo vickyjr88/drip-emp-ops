@@ -1,3 +1,4 @@
+import { sanitiseOrderCodeItems } from '../whatsapp-order/whatsapp-order-code';
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { CartLeadStatus, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
@@ -146,6 +147,22 @@ export class CartLeadService {
     await this.prisma.whatsAppClick.create({
       data: { source: dto.source, resellerId: referredByCustomerId, campaignId: attributedCampaignId },
     });
+    // An "Order on WhatsApp" tap carries the code written into its message, kept with the visitor's GA ids for when staff record the sale.
+    // The first report of a code wins: the same tap reported twice, or both buttons on one page, keep what was stored first.
+    if (dto.orderCode) {
+      await this.prisma.whatsAppOrderCode.createMany({
+        data: [{
+          code: dto.orderCode,
+          source: dto.source.slice(0, 40),
+          gaClientId: dto.gaClientId ?? null,
+          gaSessionId: dto.gaSessionId ?? null,
+          items: sanitiseOrderCodeItems(dto.items) as unknown as Prisma.InputJsonValue,
+          valueKes: dto.valueKes != null ? new Prisma.Decimal(dto.valueKes) : null,
+          productSlug: dto.productSlug ?? null,
+        }],
+        skipDuplicates: true,
+      });
+    }
     return { recorded: true };
   }
 

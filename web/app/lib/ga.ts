@@ -160,3 +160,17 @@ export function ga4BeginCheckoutParams(lines: Ga4CartLine[], value: number) {
 export function trackGa4BeginCheckout(lines: Ga4CartLine[], value: number) {
   gtag('event', 'begin_checkout', ga4BeginCheckoutParams(lines, value));
 }
+
+/**
+ * "Order on WhatsApp" is tapped (a product page's buttons, or the cart sent as a WhatsApp order). Not a GA4 recommended event, so it is
+ * named for what it is; mark it as a key event in GA to count it as a conversion. Most of this shop's sales close in that chat, so this is
+ * the last step GA can see. `size` is the chosen size, left out when none was chosen. Queued like every event here, so it never holds up
+ * the WhatsApp link, which opens in a new tab either way.
+ */
+export function ga4WhatsAppOrderClickParams(items: Ga4CartLine[], value: number, orderCode?: string) {
+  const safe = Number.isFinite(value) && value > 0 ? value : 0;
+  return { currency: 'KES', value: safe, items: items.map(cartItem), ...(orderCode ? { order_code: orderCode } : {}) };
+}
+export function trackGa4WhatsAppOrderClick(items: Ga4CartLine[], value: number, orderCode?: string) {
+  gtag('event', 'whatsapp_order_click', ga4WhatsAppOrderClickParams(items, value, orderCode));
+}

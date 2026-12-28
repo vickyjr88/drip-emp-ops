@@ -33,6 +33,7 @@ import { getSessionId, recordEvent } from '../lib/first-party';
 import { trackInitiateCheckout as trackMetaCheckout } from '../lib/meta-pixel';
 import { trackInitiateCheckout as trackTikTokCheckout } from '../lib/tiktok-pixel';
 import { gaClientId, trackGa4BeginCheckout } from '../lib/ga';
+import { newOrderCode, orderCodeLine } from '../lib/whatsapp-order';
 
 const API = (process.env.NEXT_PUBLIC_API_BASE_URL || 'http://localhost:3100').replace(/\/$/, '');
 /**
@@ -64,6 +65,9 @@ export function CartClient() {
   const [voucherError, setVoucherError] = useState<string | null>(null);
   const [checkingVoucher, setCheckingVoucher] = useState(false);
   const [running, setRunning] = useState<Voucher | null>(null);
+  // The order code for the WhatsApp message (lib/whatsapp-order.ts); made after the first render so the server's and browser's agree.
+  const [orderCode, setOrderCode] = useState<string | null>(null);
+  useEffect(() => { setOrderCode(newOrderCode()); }, []);
 
   useEffect(() => { void fetchCurrentVoucher().then(setRunning); }, []);
 
@@ -253,6 +257,8 @@ export function CartClient() {
     if (voucher && voucherOff > 0) lines.push(`Voucher code: ${voucher.code} (-${formatKes(voucherOff)})`);
     lines.push(`Delivery: ${deliver ? 'To arrange (billed separately)' : 'Collection at shop'}`);
     lines.push(`Total: ${formatKes(total)}`);
+    // For the shop to type in when recording the sale (it also comes over with the WhatsApp lead); ties the sale to this visit in GA.
+    if (orderCode) lines.push(orderCodeLine(orderCode));
     lines.push('');
 
     const name = `${form.firstName} ${form.lastName}`.trim();
@@ -348,7 +354,11 @@ export function CartClient() {
         }
       }
       recordWhatsappLead();
-      enquiry.onWhatsAppClick('cart');
+      enquiry.onWhatsAppClick('cart', orderCode ? {
+        code: orderCode,
+        items: cart.lines.map((line) => ({ sku: line.sku || line.name, name: line.name, size: line.size || null, priceKes: line.priceKes, quantity: line.quantity })),
+        value: total,
+      } : undefined);
       window.open(enquiry.whatsappHref(buildWhatsappMessage()), '_blank', 'noopener');
     } finally {
       setSubmitting(false);

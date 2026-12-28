@@ -19,6 +19,8 @@ import { readCapturedAttribution } from './use-capture-referral';
 import { productSlugOfPath, recordEvent } from './first-party';
 import { trackContact as trackMetaContact } from './meta-pixel';
 import { trackContact as trackTikTokContact } from './tiktok-pixel';
+import { gaClientId, ga4WhatsAppOrderClickParams, trackGa4WhatsAppOrderClick } from './ga';
+import { gaSessionId, type WhatsAppOrderTap } from './whatsapp-order';
 
 const DEFAULT_WHATSAPP = '254113206481';
 const DEFAULT_PHONE = '+254 113 206 481';
@@ -68,8 +70,11 @@ export function useEnquiryContact() {
      * dashboard (e.g. "product-page", "cart", "float") -- required so every
      * call site states which button it is, rather than an easy-to-forget
      * optional default that would leave every tap looking the same.
+     *
+     * `order` is for an "Order on WhatsApp" tap: what is being ordered and the code written into its message. It is also reported to GA4
+     * (whatsapp_order_click) and stored with the visitor's GA ids, so the sale can be credited once staff record it with the code.
      */
-    onWhatsAppClick: (source: string) => recordWhatsAppClick(source),
+    onWhatsAppClick: (source: string, order?: WhatsAppOrderTap) => recordWhatsAppClick(source, order),
   };
 }
 
@@ -78,12 +83,13 @@ export function useEnquiryContact() {
  * failed or blocked request must never affect the WhatsApp link itself,
  * which is the thing the visitor actually came for.
  */
-function recordWhatsAppClick(source: string) {
+function recordWhatsAppClick(source: string, order?: WhatsAppOrderTap) {
   // Also noted in the shop's own visit record, against the product page the button was on when it has one.
   recordEvent('WHATSAPP_CLICK', { detail: source, productSlug: productSlugOfPath(window.location.pathname) ?? undefined });
   // Also told to the ad platforms as a Contact: this is where most of this shop's sales start, and they cannot see it otherwise.
   trackMetaContact({ channel: 'whatsapp', source });
   trackTikTokContact({ channel: 'whatsapp', source });
+  if (order) trackGa4WhatsAppOrderClick(order.items, order.value, order.code);
   const attribution = readCapturedAttribution();
   void customerApi('/cart-leads/whatsapp-click', {
     method: 'POST',
@@ -91,6 +97,16 @@ function recordWhatsAppClick(source: string) {
       source,
       referralCode: attribution?.type === 'reseller' ? attribution.code : undefined,
       campaignCode: attribution?.type === 'campaign' ? attribution.code : undefined,
+      ...(order
+        ? {
+            orderCode: order.code,
+            gaClientId: gaClientId(),
+            gaSessionId: gaSessionId(),
+            items: ga4WhatsAppOrderClickParams(order.items, order.value).items,
+            valueKes: Number.isFinite(order.value) && order.value > 0 ? order.value : undefined,
+            productSlug: order.productSlug,
+          }
+        : {}),
     }),
   }).catch(() => {});
 }

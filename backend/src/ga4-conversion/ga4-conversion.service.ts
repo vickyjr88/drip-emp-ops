@@ -1,6 +1,6 @@
 import { Inject, Injectable, Logger, Optional } from '@nestjs/common';
 import { CredentialsReader, CredentialsService, envCredentials } from '../credentials/credentials.service';
-import { Ga4OrderLine, ga4PurchaseBody } from './ga4-purchase';
+import { Ga4ServerOrder, ga4PurchaseBody } from './ga4-purchase';
 
 /**
  * GA4 purchases sent from the server (Measurement Protocol), once Paystack says an order is paid.
@@ -34,7 +34,7 @@ export class Ga4ConversionService {
     return `https://www.google-analytics.com/${debug ? 'debug/' : ''}mp/collect?${q}`;
   }
 
-  async trackPurchase(order: { orderNumber: string; amountPaid: number; voucherCode?: string | null; gaClientId?: string | null; lines: Ga4OrderLine[] }) {
+  async trackPurchase(order: Ga4ServerOrder) {
     if (!this.configured) return false;
     try {
       const response = await fetch(this.url(), {

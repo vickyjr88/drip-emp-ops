@@ -40,6 +40,13 @@ export class OrderController {
     return this.service.salesSummary({ storeId, from, to });
   }
 
+  /** New order's check of a WhatsApp order code as it is typed. Before ':id'. */
+  @Get('whatsapp-codes/:code')
+  @Permissions(buildPermissionKey('Order', 'create'))
+  lookupOrderCode(@Param('code') code: string) {
+    return this.service.lookupOrderCode(code);
+  }
+
   @Get(':id')
   @Permissions(buildPermissionKey('Order', 'read'))
   findOne(@Param('id') id: string) {
