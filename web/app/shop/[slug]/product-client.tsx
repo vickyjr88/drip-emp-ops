@@ -43,6 +43,7 @@ import { trackAddToCart as trackMetaAddToCart, trackViewContent as trackMetaView
 import { trackAddToCart as trackXAddToCart, trackViewContent as trackXViewContent } from '../../lib/x-pixel';
 import { trackAddToCart as trackTikTokAddToCart, trackViewContent as trackTikTokViewContent } from '../../lib/tiktok-pixel';
 import { trackGa4AddToCart, trackGa4ViewItem } from '../../lib/ga';
+import { newOrderCode, orderCodeLine, type WhatsAppOrderTap } from '../../lib/whatsapp-order';
 import { ShopProduct, fetchProduct, formatKes, priceLabel } from '../../lib/shop';
 
 export function ProductClient({ product: initialProduct }: { product: ShopProduct }) {
@@ -97,6 +98,10 @@ export function ProductClient({ product: initialProduct }: { product: ShopProduc
   // rather than silently dropped, since the size buttons have nothing for
   // a size the product doesn't carry.
   const [manualSize, setManualSize] = useState('');
+  // The order code for this page's WhatsApp message (lib/whatsapp-order.ts). Made after the first render, not during it: a random value
+  // in the server's render would differ from the browser's and break hydration. Until then the message just has no code line.
+  const [orderCode, setOrderCode] = useState<string | null>(null);
+  useEffect(() => { setOrderCode(newOrderCode()); }, []);
 
   const chosen = product.variants.find((variant) => variant.id === sizeId) || null;
 
@@ -177,6 +182,8 @@ export function ProductClient({ product: initialProduct }: { product: ShopProduc
       lines.push('');
       lines.push(`Link: ${window.location.origin}/shop/${product.slug}`);
     }
+    // For the shop to type in when recording the sale; it ties the sale back to this visit in Google Analytics.
+    if (orderCode) lines.push(orderCodeLine(orderCode));
 
     // Only for a signed-in customer, and never the password: WhatsApp messages
     // get forwarded and backed up.
@@ -194,6 +201,17 @@ export function ProductClient({ product: initialProduct }: { product: ShopProduc
   }
 
   const message = buildEnquiry();
+
+  /** What a WhatsApp tap on this page is about: the chosen size, or the product at its starting price before a size is picked. */
+  function whatsappTap(): WhatsAppOrderTap | undefined {
+    if (!orderCode) return undefined;
+    // The size as Add to Cart names it (the variant's name when it has no size field), but not a watch's lone variant named after itself.
+    const variantName = chosen && chosen.name.trim().toLowerCase() !== product.name.trim().toLowerCase() ? chosen.name : null;
+    const item = chosen
+      ? { sku: chosen.sku, name: product.name, size: chosen.size ?? variantName ?? (manualSize.trim() || null), priceKes: chosen.priceKes }
+      : { sku: product.id, name: product.name, size: manualSize.trim() || null, priceKes: product.priceFrom };
+    return { code: orderCode, items: [item], value: item.priceKes, productSlug: product.slug };
+  }
 
   /** Adds the chosen size to the cart. The page's button and the buy bar's both do exactly this. */
   function addChosen() {
@@ -421,7 +439,7 @@ export function ProductClient({ product: initialProduct }: { product: ShopProduc
               <a
                 className="lp-button de-whatsapp"
                 href={enquiry.whatsappHref(message)}
-                onClick={() => enquiry.onWhatsAppClick('product-page')}
+                onClick={() => enquiry.onWhatsAppClick('product-page', whatsappTap())}
                 target="_blank"
                 rel="noreferrer"
               >
@@ -484,7 +502,7 @@ export function ProductClient({ product: initialProduct }: { product: ShopProduc
               <a
                 className="de-buybar-icon de-buybar-wa"
                 href={enquiry.whatsappHref(message)}
-                onClick={() => enquiry.onWhatsAppClick('product-bar')}
+                onClick={() => enquiry.onWhatsAppClick('product-bar', whatsappTap())}
                 target="_blank"
                 rel="noreferrer"
                 aria-label="Order on WhatsApp"

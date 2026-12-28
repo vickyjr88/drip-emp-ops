@@ -58,6 +58,8 @@ function tierPrice(o: Pick<Option, 'priceKes' | 'resellerPriceKes' | 'wholesaleP
 
 const num = (text: string) => { const n = Number(text); return Number.isFinite(n) ? n : 0; };
 
+type WaCodeCheck = { code: string | null; found: boolean; message: string; usedBy?: { id: string; orderNumber: string } | null };
+
 export default function NewOrderPage() {
   const router = useRouter();
   const [initialized, setInitialized] = useState(false);
@@ -80,6 +82,9 @@ export default function NewOrderPage() {
   const [shipping, setShipping] = useState('');
   const [orderDiscount, setOrderDiscount] = useState('');
   const [notes, setNotes] = useState('');
+  /** The code from the shopper's WhatsApp message ("WA-7K3QX"), and what the server said about it. Optional, WhatsApp orders only. */
+  const [waCode, setWaCode] = useState('');
+  const [waCheck, setWaCheck] = useState<WaCodeCheck | null>(null);
   const [voucher, setVoucher] = useState<Voucher | null>(null);
   const [voucherInput, setVoucherInput] = useState('');
   const [voucherError, setVoucherError] = useState<string | null>(null);
@@ -99,6 +104,16 @@ export default function NewOrderPage() {
       setVoucherError(error instanceof Error ? error.message : 'Could not check that code.');
     } finally {
       setCheckingVoucher(false);
+    }
+  }
+  /** Asks the server whether a typed WhatsApp order code is known and still free, and what the shopper tapped on. */
+  async function checkWaCode(value: string) {
+    const typed = value.trim();
+    if (!typed || !token) { setWaCheck(null); return; }
+    try {
+      setWaCheck(await apiRequest<WaCodeCheck>(`/orders/whatsapp-codes/${encodeURIComponent(typed)}`, { method: 'GET' }, token));
+    } catch {
+      setWaCheck(null); // The server still checks it when the order is placed.
     }
   }
   const [pay, setPay] = useState({ on: true, method: 'MPESA', amount: '', reference: '' });
@@ -201,6 +216,9 @@ export default function NewOrderPage() {
         const found = await apiRequest<Lead>(`/cart-leads/${leadId}`, { method: 'GET' }, token);
         setLead(found);
         if (found.source === 'WHATSAPP_ORDER') setChannel('WHATSAPP');
+        // The WhatsApp order code in the lead's message comes over too, so the sale is credited to the visit without anyone typing it.
+        const orderCode = found.message?.match(/Order code: (WA-[A-Z0-9]{5})/)?.[1];
+        if (orderCode) { setWaCode(orderCode); void checkWaCode(orderCode); }
         const sentCode = found.message?.match(/Voucher code: ([A-Z0-9]+)/)?.[1];
         if (sentCode) void applyCode(sentCode);
         if (found.shippingAddress) setAddress(found.shippingAddress);
@@ -280,8 +298,9 @@ export default function NewOrderPage() {
     if (pay.on && canPay && num(pay.amount) > total + 0.001) out.push('The payment is more than the total.');
     if (voucher && tier !== 'RETAIL') out.push('Voucher codes are for retail orders: remove the code, or change the price list.');
     if (voucherInput.trim()) out.push('Press Apply for the voucher code, or clear it.');
+    if (channel === 'WHATSAPP' && waCode.trim() && waCheck && (!waCheck.found || waCheck.usedBy)) out.push(`WhatsApp order code: ${waCheck.message} Fix it, or clear the field.`);
     return out;
-  }, [customer, walkIn, lines.length, inStore, address, pay.on, pay.amount, canPay, total, voucher, tier, voucherInput]);
+  }, [customer, walkIn, lines.length, inStore, address, pay.on, pay.amount, canPay, total, voucher, tier, voucherInput, channel, waCode, waCheck]);
 
   // Leaving with items typed in would lose them.
   useUnsavedGuard(lines.length > 0 && !placed);
@@ -303,6 +322,7 @@ export default function NewOrderPage() {
           discount: discount || undefined,
           voucherCode: voucherOff > 0 ? voucher?.code : undefined,
           notes: notes.trim() || undefined,
+          whatsappOrderCode: channel === 'WHATSAPP' && waCode.trim() ? waCode.trim() : undefined,
           lines: lines.map((line) => ({
             variantId: line.option.variantId, quantity: line.quantity, fulfillmentType: line.fulfillmentType,
             // Only what was changed by hand is sent; otherwise the server prices it from the list, so the two can never disagree.
@@ -335,7 +355,7 @@ export default function NewOrderPage() {
 
   function startAgain() {
     setPlaced(null); setLines([]); setCustomer(null); setWalkIn(false); setWalkInInfo({ name: '', phone: '' }); setTier('RETAIL'); setAddress('');
-    setShipping(''); setOrderDiscount(''); setVoucher(null); setVoucherInput(''); setVoucherError(null); setNotes(''); setPayTouched(false); setPay({ on: true, method: 'MPESA', amount: '', reference: '' }); setChannel('IN_STORE');
+    setShipping(''); setOrderDiscount(''); setVoucher(null); setVoucherInput(''); setVoucherError(null); setNotes(''); setPayTouched(false); setPay({ on: true, method: 'MPESA', amount: '', reference: '' }); setChannel('IN_STORE'); setWaCode(''); setWaCheck(null);
     setLead(null); setLeadNote(null); setLeadStart(null); setAgainNote(null);
     window.history.replaceState(null, '', '/portal/orders/new');
     window.scrollTo({ top: 0 });
@@ -549,6 +569,24 @@ export default function NewOrderPage() {
                       </div>
                     ) : null}
                     <label className="pform-field" style={{ marginTop: inStore ? 0 : 12 }}><span>Notes <i>(optional)</i></span><input value={notes} placeholder="e.g. collect Friday, size to be confirmed" onChange={(e) => setNotes(e.target.value)} /></label>
+                    {channel === 'WHATSAPP' ? (
+                      <label className="pform-field" style={{ marginTop: 12, maxWidth: 320 }}>
+                        <span>WhatsApp order code <i>(optional)</i></span>
+                        <input
+                          value={waCode}
+                          placeholder="e.g. WA-7K3QX, from their message"
+                          autoCapitalize="characters"
+                          autoComplete="off"
+                          onChange={(e) => { setWaCode(e.target.value.toUpperCase()); setWaCheck(null); }}
+                          onBlur={(e) => void checkWaCode(e.target.value)}
+                        />
+                        <small className="pcb-hint">
+                          {waCheck
+                            ? (waCheck.found && !waCheck.usedBy ? `✓ ${waCheck.message}` : waCheck.message)
+                            : 'Their message ends with “Order code: WA-…” when they tapped Order on WhatsApp on the website. It credits the sale to the ad or search that brought them.'}
+                        </small>
+                      </label>
+                    ) : null}
                   </section>
 
                   {canPay ? (

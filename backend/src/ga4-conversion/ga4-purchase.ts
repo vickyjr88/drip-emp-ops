@@ -42,11 +42,29 @@ export function ga4ClientIdFor(order: { orderNumber: string; gaClientId?: string
   return `${digest.readUInt32BE(0)}.${digest.readUInt32BE(4)}`;
 }
 
+const GA_SESSION_ID = /^\d{6,20}$/;
+
+export type Ga4ServerOrder = {
+  orderNumber: string;
+  amountPaid: number;
+  voucherCode?: string | null;
+  gaClientId?: string | null;
+  /** The visit the sale came from, when known (a WhatsApp order code): GA then credits that session's source, not just the visitor. */
+  gaSessionId?: string | null;
+  lines: Ga4OrderLine[];
+};
+
 /** The Measurement Protocol request body for one paid order. */
-export function ga4PurchaseBody(order: { orderNumber: string; amountPaid: number; voucherCode?: string | null; gaClientId?: string | null; lines: Ga4OrderLine[] }) {
+export function ga4PurchaseBody(order: Ga4ServerOrder) {
+  // A session id only means something with the visitor's own client id: under the made-up one it would point at nobody's visit.
+  const ownClient = Boolean(order.gaClientId && GA_CLIENT_ID.test(order.gaClientId));
+  const sessionId = ownClient && order.gaSessionId && GA_SESSION_ID.test(order.gaSessionId) ? order.gaSessionId : null;
   return {
     client_id: ga4ClientIdFor(order),
     non_personalized_ads: false,
-    events: [{ name: 'purchase', params: { ...ga4ServerPurchaseParams(order), engagement_time_msec: 1 } }],
+    events: [{
+      name: 'purchase',
+      params: { ...ga4ServerPurchaseParams(order), ...(sessionId ? { session_id: sessionId } : {}), engagement_time_msec: 1 },
+    }],
   };
 }

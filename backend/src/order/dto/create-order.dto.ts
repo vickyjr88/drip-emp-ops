@@ -106,6 +106,12 @@ export class CreateOrderDto {
   @IsString()
   notes?: string;
 
+  @ApiPropertyOptional({ description: 'The code from the WhatsApp message ("WA-7K3QX"), linking this sale to the website visit that started it.' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(20)
+  whatsappOrderCode?: string;
+
   @ApiProperty({ type: [CreateOrderLineDto] })
   @IsArray()
   @ArrayMinSize(1)

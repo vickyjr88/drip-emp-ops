@@ -19,6 +19,8 @@ import { realEmail } from '../common/contact-email';
 import { AlertsService } from '../alerts/alerts.service';
 import { applyVoucher, normaliseVoucherCode } from '../voucher/voucher.rules';
 import { releaseFromConsignment } from '../consignment/consignment.release';
+import { Ga4ConversionService } from '../ga4-conversion/ga4-conversion.service';
+import { describeOrderCode, normaliseOrderCode, sanitiseOrderCodeItems } from '../whatsapp-order/whatsapp-order-code';
 
 /** What an order is read with wherever it is shown or messaged about. */
 export const ORDER_INCLUDE = {
@@ -134,6 +136,7 @@ export class OrderService {
     private readonly xConversion: XConversionService,
     private readonly tiktokConversion: TikTokConversionService,
     @Optional() private readonly alerts?: AlertsService,
+    @Optional() private readonly ga4?: Ga4ConversionService,
   ) {}
 
   private async nextOrderNumber(tx: Prisma.TransactionClient) {
@@ -148,7 +151,13 @@ export class OrderService {
    * behind it is unexplainable later.
    */
   async create(dto: CreateOrderDto, actor = 'system') {
+    // A code that was typed but cannot be one is a typo worth stopping for: the field is optional, so an empty one is fine.
+    const waCode = dto.whatsappOrderCode?.trim() ? normaliseOrderCode(dto.whatsappOrderCode) : null;
+    if (dto.whatsappOrderCode?.trim() && !waCode) {
+      throw new BadRequestException(`"${dto.whatsappOrderCode.trim()}" is not a WhatsApp order code. Codes look like WA-7K3QX. Check the chat, or leave it empty.`);
+    }
     const placed = await this.prisma.$transaction(async (tx) => {
+      const tapped = waCode ? await this.usableOrderCode(tx, waCode) : null;
       const store = await tx.store.findUnique({ where: { id: dto.storeId } });
       if (!store) throw new NotFoundException(`Store ${dto.storeId} not found`);
 
@@ -232,6 +241,8 @@ export class OrderService {
           customerEmail: dto.customerEmail || (known ? realEmail(known.email) ?? undefined : undefined),
           shippingAddress: dto.shippingAddress,
           notes: dto.notes,
+          // The shopper's GA ids from their WhatsApp tap, so this sale's GA4 purchase is credited to that visit.
+          ...(tapped ? { gaClientId: tapped.gaClientId, gaSessionId: tapped.gaSessionId } : {}),
           subtotal: new Prisma.Decimal(subtotal),
           discount: new Prisma.Decimal(discount + voucherDiscount),
           voucherCode: voucher?.ok ? voucher.code : undefined,
@@ -261,6 +272,12 @@ export class OrderService {
           actor,
           tx,
         );
+      }
+
+      // One code, one order: claimed in the same transaction, so two tills entering the same code cannot both have it.
+      if (tapped) {
+        const claimed = await tx.whatsAppOrderCode.updateMany({ where: { id: tapped.id, orderId: null }, data: { orderId: order.id, attachedAt: new Date() } });
+        if (claimed.count !== 1) throw new BadRequestException(`${tapped.code} was just attached to another order.`);
       }
 
       return order;
@@ -325,6 +342,66 @@ export class OrderService {
    * `collect` is how the money came in and who says so, given only for someone allowed to record payments. An order is marked Paid
    * once the money has been collected, so marking it records whatever was still to come in.
    */
+  /** A WhatsApp order code that exists and is not on another order yet, else a message staff can act on. */
+  private async usableOrderCode(tx: Prisma.TransactionClient, code: string) {
+    const found = await tx.whatsAppOrderCode.findUnique({ where: { code }, include: { order: { select: { orderNumber: true } } } });
+    if (!found) throw new BadRequestException(`No WhatsApp tap with the code ${code} is on record. Check the code in the chat, or leave it empty.`);
+    if (found.order) throw new BadRequestException(`${code} is already on order ${found.order.orderNumber}.`);
+    return found;
+  }
+
+  /**
+   * What New order shows as staff type a code: whether it is known, still free, and what the shopper tapped on, so they can tell it is
+   * this chat's code before saving. Never the GA ids: those are not for the till.
+   */
+  async lookupOrderCode(input: string) {
+    const code = normaliseOrderCode(input);
+    if (!code) return { code: null, found: false, message: 'Codes look like WA-7K3QX.' };
+    const found = await this.prisma.whatsAppOrderCode.findUnique({ where: { code }, include: { order: { select: { id: true, orderNumber: true } } } });
+    if (!found) return { code, found: false, message: `No WhatsApp tap with the code ${code} is on record.` };
+    return {
+      code,
+      found: true,
+      usedBy: found.order ? { id: found.order.id, orderNumber: found.order.orderNumber } : null,
+      items: sanitiseOrderCodeItems(found.items),
+      valueKes: found.valueKes != null ? Number(found.valueKes) : null,
+      tappedAt: found.createdAt,
+      message: found.order ? `Already on order ${found.order.orderNumber}.` : describeOrderCode(found),
+    };
+  }
+
+  /**
+   * The GA4 purchase for a sale staff recorded, when the order is tied to a website visitor (a WhatsApp order code gave it their GA ids).
+   * A sale with no visitor behind it (a walk-in, a phone call) is not sent: GA would count it as a website sale from nowhere. Website
+   * checkouts are sent by CheckoutService when Paystack confirms them. Never throws: recording a payment does not wait on Google.
+   */
+  private async sendGa4Purchase(orderId: string) {
+    if (!this.ga4?.configured) return;
+    try {
+      const order = await this.prisma.order.findUnique({ where: { id: orderId }, include: INCLUDE });
+      if (!order?.gaClientId || order.channel === 'WEBSITE') return;
+      await this.ga4.trackPurchase({
+        orderNumber: order.orderNumber,
+        amountPaid: Number(order.amountPaid),
+        voucherCode: order.voucherCode,
+        gaClientId: order.gaClientId,
+        gaSessionId: order.gaSessionId,
+        // Named like the website's items: the product, then the size, so a WhatsApp sale lines up with the views and carts before it.
+        lines: order.lines.map((line) => {
+          const size = lineSize(line);
+          return {
+            sku: line.variant?.sku ?? line.description,
+            description: size ? `${lineName(line)} — ${size}` : lineName(line),
+            quantity: line.quantity,
+            lineTotal: Number(line.lineTotal),
+          };
+        }),
+      });
+    } catch {
+      // Logged nowhere on purpose: the conversion services already warn about their own failures, and a missing order is not one.
+    }
+  }
+
   async setStatus(id: string, status: OrderStatus, notes?: string, reason?: string, collect?: { method: string; actor: string }) {
     const order = await this.findOne(id);
     if (order.status === status) return order;
@@ -542,6 +619,8 @@ export class OrderService {
         phone: updated.customerPhone,
         value: Number(updated.total),
       });
+      // GA4 only for a sale tied to a website visitor (a WhatsApp order code); see sendGa4Purchase.
+      void this.sendGa4Purchase(updated.id);
     }
 
     return updated;
