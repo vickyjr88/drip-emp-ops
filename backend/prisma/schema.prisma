@@ -595,6 +595,9 @@ model EmailLog {
 model Supplier {
   id               String                            @id @default(uuid())
   name             String
+  /// SHOP for another shop the item is bought from on the spot, SUPPLIER for a wholesaler or importer.
+  kind             SupplierKind                      @default(SUPPLIER)
+  sourcings        LineSourcing[]
   contactName      String?
   email            String?
   phone            String?
@@ -608,6 +611,37 @@ model Supplier {
   payments         SupplierPayment[]
   reconciliations  SupplierStatementReconciliation[]
   journalLines     JournalLine[]
+}
+
+enum SupplierKind {
+  SUPPLIER
+  SHOP
+}
+
+/// Where a SUPPLIER_ORDER line came from: which shop or supplier, what it cost, whether it has arrived and whether
+/// they have been paid. Kept light on purpose so it can be filled in on a phone at the counter; a supplier bill is not
+/// required. Writes no journal entry.
+model LineSourcing {
+  id          String    @id @default(uuid())
+  orderLine   OrderLine @relation(fields: [orderLineId], references: [id], onDelete: Cascade)
+  orderLineId String    @unique
+  supplier    Supplier  @relation(fields: [supplierId], references: [id])
+  supplierId  String
+  /// What the whole line costs from them (all its pairs). Null until known.
+  costKes     Decimal?
+  /// Paid to them so far. Owed is costKes less this.
+  paidKes     Decimal   @default(0)
+  paidAt      DateTime?
+  /// When it reached the shop. Null while still to come.
+  deliveredAt DateTime?
+  notes       String?
+  createdBy   String    @default("system")
+  updatedBy   String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([supplierId])
+  @@index([deliveredAt])
 }
 
 enum SupplierInvoiceStatus {
@@ -1596,7 +1630,51 @@ model StockMovement {
   createdBy String            @default("system")
   createdAt DateTime          @default(now())
 
+  /// Which count this movement changes. FLOOR is StockLevel.quantity, the stock in the shop. CONSIGNMENT is
+  /// StockLevel.onConsignment, stock out with a reseller: a reported consignment sale, or a write-off of goods a
+  /// reseller never returned. CONSIGNMENT_OUT and _RETURN are FLOOR rows that also move the opposite amount
+  /// between the floor and the consignment count; the value-at-a-date replay relies on that rule.
+  bucket         StockBucket            @default(FLOOR)
+  /// The bucket's count just before and just after this movement, written in the same transaction as the movement.
+  /// Null on rows recorded before these columns existed (before Dec 2026).
+  quantityBefore Int?
+  quantityAfter  Int?
+  /// Why, for an ADJUSTMENT. Adjustments are never sales: they make no order, no revenue and no journal entry.
+  reason         StockAdjustmentReason?
+  /// Cost per unit when this moved: what was paid on a PURCHASE when given, otherwise the variant's cost at the time.
+  /// Null when the variant had no cost. Kept so stock can be valued at what it cost, not what it costs today.
+  unitCostKes    Decimal?
+  /// The order behind a SALE or RETURN, when there is one.
+  orderId        String?
+
   @@index([variantId, storeId])
+  @@index([createdAt])
+  @@index([type, createdAt])
+}
+
+enum StockBucket {
+  FLOOR
+  CONSIGNMENT
+  /// Sourced for an order already sold: in the shop between arriving and being handed over, never for sale.
+  SOURCED
+}
+
+/// Why stock was adjusted by hand. Each reason has a direction, except a count correction, which sets the count.
+enum StockAdjustmentReason {
+  /// Sold at the counter but never entered as an order. Stock out; not a sale, not revenue.
+  SOLD_UNRECORDED
+  /// A product the shop has not held before arriving. Stock in.
+  NEW_ARRIVAL
+  /// More of something already stocked. Stock in.
+  RESTOCK
+  /// A physical count differs from the system: the count is set to what was counted, up or down.
+  COUNT_CORRECTION
+  /// Turned up in a count or a back room. Stock in.
+  FOUND
+  /// Missing, stolen or unaccounted for. Stock out.
+  LOST
+  /// Anything else; a note saying what is required. Either way.
+  OTHER
 }
 
 /// DRAFT is being prepared and is invisible. ACTIVE is live within its window.
@@ -1622,6 +1700,10 @@ enum StockMovementType {
   CONSIGNMENT_RETURN
   /// A reseller reported a sale: the goods are gone for good.
   CONSIGNMENT_SOLD
+  /// A sourced item reaching the shop for a customer who has already bought it. Bucket SOURCED: never on the floor.
+  SOURCED_IN
+  /// That item handed to the customer.
+  SOURCED_OUT
 }
 
 /// A customer order. Money owed and money paid are tracked separately so a
@@ -1936,6 +2018,8 @@ model OrderLine {
   /// guessing from the variant's costKes.
   supplierInvoice   SupplierInvoice?            @relation(fields: [supplierInvoiceId], references: [id])
   supplierInvoiceId String?
+  /// Which shop or supplier it came from, delivered, paid: the quick record, see LineSourcing.
+  sourcing          LineSourcing?
 
   /// A personalised kit: the saved design this line was bought with, and a frozen copy of what to print (name, number,
   /// font, artwork) taken at checkout so later edits to fonts or templates never change what was ordered. The print

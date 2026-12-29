@@ -19,7 +19,7 @@ import {
   Banknote, BarChart3, Bell, BellRing, Boxes, CalendarDays, ClipboardList, FileText, HandCoins, Handshake, Image as ImageIcon, Images, Landmark, LayoutDashboard,
   LayoutGrid, Lightbulb, type LucideIcon, Megaphone, MessageCircle, MessageCircleQuestion, Package, PenLine, PieChart, Plus, Receipt, ScrollText, Search,
   Settings,
-  Share2, ShieldCheck, Shirt, ShoppingCart, Sparkles, Star, Store, Tag, TrendingUp, Upload, UserCog, UserPlus, UsersRound, Wallet, Watch,
+  Share2, ShieldCheck, Shirt, ShoppingCart, Sparkles, Star, Store, Tag, TrendingUp, Upload, UserCog, UserPlus, UsersRound, Wallet, Watch, Truck,
 } from 'lucide-react';
 import type { PortalNavKey } from './portal-shell';
 import { useTours } from '../tours/tour-provider';
@@ -52,6 +52,7 @@ export const NAV_GROUPS: NavGroup[] = [
       { key: 'watches', href: '/portal/watches', label: 'Watches', icon: Watch, needs: 'product.read' },
       { key: 'media', href: '/portal/media', label: 'Media', icon: ImageIcon },
       { key: 'inventory', href: '/portal/inventory', label: 'Inventory', icon: Boxes, needs: 'stock-level.read' },
+      { key: 'sourcing', href: '/portal/sourcing', label: 'Sourcing', icon: Truck, needs: 'line-sourcing.read' },
       { key: 'stores', href: '/portal/stores', label: 'Stores', icon: Store, needs: 'store.read' },
       { key: 'importers', href: '/portal/importers', label: 'Importers', icon: Upload },
     ],

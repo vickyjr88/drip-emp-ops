@@ -18,6 +18,7 @@ export type PortalNavKey =
   | 'featuredProducts'
   | 'categories'
   | 'inventory'
+  | 'sourcing'
   | 'orders'
   | 'cartLeads'
   | 'resellers'
@@ -61,6 +62,7 @@ const PAGE_TITLES: Record<PortalNavKey, string> = {
   featuredProducts: 'Featured Products',
   categories: 'Categories',
   inventory: 'Inventory',
+  sourcing: 'Sourcing',
   orders: 'Orders',
   cartLeads: 'Cart Leads',
   resellers: 'Resellers',

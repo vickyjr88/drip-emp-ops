@@ -435,6 +435,7 @@ export class CheckoutService {
             type: 'SALE',
             quantity: line.quantity,
             reference: order.orderNumber,
+            orderId: order.id,
           },
           'storefront',
           tx,

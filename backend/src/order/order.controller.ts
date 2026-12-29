@@ -67,8 +67,9 @@ export class OrderController {
     @Param('id') id: string,
     @Param('lineId') lineId: string,
     @Body() dto: UpdateOrderLineFulfillmentDto,
+    @Req() request: any,
   ) {
-    return this.service.updateLineFulfillment(id, lineId, dto);
+    return this.service.updateLineFulfillment(id, lineId, dto, request?.user?.email || 'system');
   }
 
   @Post(':id/payments')

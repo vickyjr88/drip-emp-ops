@@ -3,7 +3,7 @@ import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Permissions } from '../auth/decorators/permissions.decorator';
 import { buildPermissionKey } from '../auth/permissions/permission.util';
 import { InventoryService } from './inventory.service';
-import { RecordMovementDto, SetReorderLevelDto } from './dto/stock.dto';
+import { AdjustStockDto, RecordMovementDto, SetReorderLevelDto, StockValueQueryDto } from './dto/stock.dto';
 import { StockMovementQueryDto } from './dto/stock-movement-query.dto';
 
 @ApiBearerAuth()
@@ -32,6 +32,20 @@ export class InventoryController {
   @Permissions(buildPermissionKey('StockMovement', 'create'))
   record(@Body() dto: RecordMovementDto, @Req() request: any) {
     return this.service.record(dto, request?.user?.email || 'system');
+  }
+
+  /** Sold-but-unrecorded, arrivals, restocks and count corrections. Never a sale: no order, no revenue, no ledger. */
+  @Post('adjustments')
+  @Permissions(buildPermissionKey('StockMovement', 'create'))
+  adjust(@Body() dto: AdjustStockDto, @Req() request: any) {
+    return this.service.adjust(dto, request?.user?.email || 'system');
+  }
+
+  /** What the stock in each shop is worth, now or at the end of an earlier day. */
+  @Get('value')
+  @Permissions(buildPermissionKey('StockLevel', 'read'))
+  value(@Query() query: StockValueQueryDto) {
+    return this.service.value(query);
   }
 
   @Patch('levels/:variantId/:storeId/reorder')

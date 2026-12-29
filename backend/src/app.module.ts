@@ -3,6 +3,7 @@ import { StoreModule } from './store/store.module';
 import { ProductCategoryModule } from './product-category/product-category.module';
 import { ProductModule } from './product/product.module';
 import { InventoryModule } from './inventory/inventory.module';
+import { SourcingModule } from './sourcing/sourcing.module';
 import { OrderModule } from './order/order.module';
 import { ResellerModule } from './reseller/reseller.module';
 import { ConsignmentModule } from './consignment/consignment.module';
@@ -86,6 +87,7 @@ import { PdfModule } from './pdf/pdf.module';
     ProductCategoryModule,
     ProductModule,
     InventoryModule,
+    SourcingModule,
     OrderModule,
     ResellerModule,
     ConsignmentModule,

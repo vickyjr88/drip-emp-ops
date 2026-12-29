@@ -18,6 +18,7 @@ import { ServerListPager, ServerListSearch, ServerPage, useServerPager } from '.
 import { ListExport } from '../components/list-export';
 import { useErrorState, useFeedbackState } from '../components/notifications';
 import { OfferQuickAdd, OfferTarget } from '../components/offer-quick-add';
+import './stock.css';
 import {
   AuthProfile, TOKEN_KEY, apiRequest, canReadRbacFor, formatDate, formatMoney,
   hasPermission, loadProfile, roleLabelFor,
@@ -47,13 +48,24 @@ type Level = {
 type Movement = {
   id: string; type: string; quantity: number; reference?: string | null;
   notes?: string | null; createdBy: string; createdAt: string;
-  store: Store; variant: { id: string; sku: string; name: string };
+  reason?: string | null; quantityBefore?: number | null; quantityAfter?: number | null;
+  store: Store; variant: { id: string; sku: string; name: string; product?: { name: string } };
+};
+
+/** Readable names for the log. An adjustment shows its reason rather than the bare type. */
+const TYPE_LABEL: Record<string, string> = {
+  PURCHASE: 'Received', SALE: 'Sale', RETURN: 'Return', ADJUSTMENT: 'Adjustment', TRANSFER_IN: 'Transfer in',
+  TRANSFER_OUT: 'Transfer out', DAMAGE: 'Damage / write-off', CONSIGNMENT_OUT: 'To reseller',
+  CONSIGNMENT_RETURN: 'Back from reseller', CONSIGNMENT_SOLD: 'Reseller sold',
+};
+const REASON_LABEL: Record<string, string> = {
+  SOLD_UNRECORDED: 'Sold, not recorded', NEW_ARRIVAL: 'New arrival', RESTOCK: 'Restock',
+  COUNT_CORRECTION: 'Count correction', FOUND: 'Found', LOST: 'Lost or missing', OTHER: 'Other',
 };
 
 const MOVEMENT_TYPES = [
   { value: 'PURCHASE', label: 'Received from supplier' },
   { value: 'RETURN', label: 'Customer return' },
-  { value: 'ADJUSTMENT', label: 'Stock count adjustment' },
   { value: 'DAMAGE', label: 'Damaged or written off' },
   { value: 'TRANSFER_IN', label: 'Transfer in' },
   { value: 'TRANSFER_OUT', label: 'Transfer out' },
@@ -275,8 +287,13 @@ export default function InventoryPage() {
           >
             {errorMessage ? <article className="portal-card portal-error">{errorMessage}</article> : null}
 
+            <nav className="stk-tabs" aria-label="Stock screens">
+              {canRecord ? <Link href="/portal/inventory/adjust">Adjust stock</Link> : null}
+              <Link href="/portal/inventory/value">Stock value</Link>
+            </nav>
+
             {canRecord ? (
-              <CollapseCard title="Record Movement" summary="receive, adjust, transfer" dataTour="inventory.record">
+              <CollapseCard title="Record Movement" summary="receive, damage, transfer" dataTour="inventory.record">
                 <form className="portal-entity-form" onSubmit={onRecord}>
                   <div className="portal-entity-grid-2">
                     <label>
@@ -489,20 +506,21 @@ export default function InventoryPage() {
                   <div className="portal-table-wrap">
                     <table className="portal-data-table">
                       <thead>
-                        <tr><th>When</th><th>Store</th><th>Item</th><th>Reason</th><th>Qty</th><th>Reference</th><th>By</th></tr>
+                        <tr><th>When</th><th>Store</th><th>Item</th><th>What</th><th>Qty</th><th>Count</th><th>Reference / note</th><th>By</th></tr>
                       </thead>
                       <tbody>
                         {!movementsPager.loading && movementsPager.items.length === 0 ? (
-                          <tr><td colSpan={7}>{movementsPager.search ? 'No movements match.' : 'No movements recorded.'}</td></tr>
+                          <tr><td colSpan={8}>{movementsPager.search ? 'No movements match.' : 'No movements recorded.'}</td></tr>
                         ) : (
                           movementsPager.items.map((movement) => (
                             <tr key={movement.id}>
                               <td>{formatDate(movement.createdAt)}</td>
                               <td>{movement.store.name}</td>
-                              <td>{movement.variant.sku}</td>
-                              <td>{movement.type}</td>
+                              <td>{movement.variant.product?.name ? `${movement.variant.product.name} · ${movement.variant.name}` : movement.variant.sku}</td>
+                              <td>{movement.reason ? REASON_LABEL[movement.reason] ?? movement.reason : TYPE_LABEL[movement.type] ?? movement.type}</td>
                               <td>{movement.quantity > 0 ? `+${movement.quantity}` : movement.quantity}</td>
-                              <td>{movement.reference || '—'}</td>
+                              <td>{movement.quantityBefore != null ? `${movement.quantityBefore} → ${movement.quantityAfter}` : '—'}</td>
+                              <td>{[movement.reference, movement.notes].filter(Boolean).join(' · ') || '—'}</td>
                               <td>{movement.createdBy}</td>
                             </tr>
                           ))

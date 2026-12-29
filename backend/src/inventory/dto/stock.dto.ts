@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsEnum, IsInt, IsNotEmpty, IsOptional, IsString, Min } from 'class-validator';
-import { StockMovementType } from '@prisma/client';
+import { IsDateString, IsEnum, IsIn, IsInt, IsNotEmpty, IsNumber, IsOptional, IsString, MaxLength, Min } from 'class-validator';
+import { StockAdjustmentReason, StockMovementType } from '@prisma/client';
 
 export class RecordMovementDto {
   @ApiProperty()
@@ -34,6 +34,80 @@ export class RecordMovementDto {
   @IsOptional()
   @IsString()
   notes?: string;
+
+  @ApiPropertyOptional({ description: 'The order behind a sale or return.' })
+  @IsOptional()
+  @IsString()
+  orderId?: string;
+
+  @ApiPropertyOptional({ description: 'What one unit cost, for a PURCHASE. Defaults to the variant cost.' })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  unitCostKes?: number;
+}
+
+export class AdjustStockDto {
+  @ApiProperty()
+  @IsString()
+  @IsNotEmpty()
+  variantId!: string;
+
+  @ApiProperty()
+  @IsString()
+  @IsNotEmpty()
+  storeId!: string;
+
+  @ApiProperty({ enum: StockAdjustmentReason })
+  @IsEnum(StockAdjustmentReason)
+  reason!: StockAdjustmentReason;
+
+  @ApiPropertyOptional({ description: 'How many to add or remove. Always positive. Not for a count correction.' })
+  @IsOptional()
+  @IsInt()
+  @Min(1)
+  quantity?: number;
+
+  @ApiPropertyOptional({ description: 'For COUNT_CORRECTION: the quantity physically counted.' })
+  @IsOptional()
+  @IsInt()
+  @Min(0)
+  countedQuantity?: number;
+
+  @ApiPropertyOptional({ enum: ['in', 'out'], description: 'For OTHER only.' })
+  @IsOptional()
+  @IsIn(['in', 'out'])
+  direction?: 'in' | 'out';
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(500)
+  notes?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  @MaxLength(120)
+  reference?: string;
+
+  @ApiPropertyOptional({ description: 'What one unit cost, for a new arrival or restock. Defaults to the variant cost.' })
+  @IsOptional()
+  @IsNumber()
+  @Min(0)
+  unitCostKes?: number;
+}
+
+export class StockValueQueryDto {
+  @ApiPropertyOptional({ description: 'A day, e.g. 2026-12-01: value as at the end of it. Omit for now.' })
+  @IsOptional()
+  @IsDateString()
+  asOf?: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  storeId?: string;
 }
 
 export class SetReorderLevelDto {
