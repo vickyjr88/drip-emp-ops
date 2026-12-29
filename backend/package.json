@@ -31,6 +31,7 @@
     "test:whatsapp-order-code": "node --require ts-node/register/transpile-only --test --test-concurrency=1 test/whatsapp-order-code.test.ts",
     "test:consignment-name": "node --require ts-node/register/transpile-only --test test/consignment-name.test.ts",
     "test:consignment-metrics": "node --require ts-node/register/transpile-only --test test/consignment-metrics.test.ts",
+    "test:sizes": "node --require ts-node/register/transpile-only --test test/size-range.test.ts",
     "test:consignment-flow": "node --require ts-node/register/transpile-only --test --test-concurrency=1 test/consignment-flow.test.ts",
     "test:alerts": "node --require ts-node/register/transpile-only --test --test-concurrency=1 test/alerts-render.test.ts test/alerts.test.ts",
     "test:sales-report": "node --require ts-node/register/transpile-only --test --test-concurrency=1 test/sales-report-metrics.test.ts test/sales-report.test.ts",
