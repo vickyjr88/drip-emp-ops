@@ -198,9 +198,16 @@ export class ConsignmentService {
   ) {
     const key = { variantId_storeId: { variantId: params.variantId, storeId: params.storeId } };
     const level = await tx.stockLevel.findUnique({ where: key });
-    const movement = (type: 'CONSIGNMENT_OUT' | 'CONSIGNMENT_RETURN' | 'CONSIGNMENT_SOLD', quantity: number) =>
+    const variant = await tx.productVariant.findUnique({ where: { id: params.variantId }, select: { costKes: true } });
+    // Each row carries the count it changed before and after: the floor for OUT and RETURN, the consignment count for SOLD.
+    const movement = (type: 'CONSIGNMENT_OUT' | 'CONSIGNMENT_RETURN' | 'CONSIGNMENT_SOLD', quantity: number, after: number) =>
       tx.stockMovement.create({
-        data: { variantId: params.variantId, storeId: params.storeId, type, quantity, reference: params.reference, createdBy: params.actor },
+        data: {
+          variantId: params.variantId, storeId: params.storeId, type, quantity, reference: params.reference, createdBy: params.actor,
+          bucket: type === 'CONSIGNMENT_SOLD' ? 'CONSIGNMENT' : 'FLOOR',
+          quantityBefore: after - quantity, quantityAfter: after,
+          unitCostKes: variant?.costKes ?? undefined,
+        },
       });
 
     if (params.direction === 'OUT') {
@@ -210,8 +217,8 @@ export class ConsignmentService {
           `Only ${onFloor} of ${params.label ?? 'this item'} on the shop floor; cannot send out ${params.quantity}.`,
         );
       }
-      await tx.stockLevel.update({ where: key, data: { quantity: { decrement: params.quantity }, onConsignment: { increment: params.quantity } } });
-      await movement('CONSIGNMENT_OUT', -params.quantity);
+      const updated = await tx.stockLevel.update({ where: key, data: { quantity: { decrement: params.quantity }, onConsignment: { increment: params.quantity } } });
+      await movement('CONSIGNMENT_OUT', -params.quantity, updated.quantity);
       return;
     }
 
@@ -224,14 +231,14 @@ export class ConsignmentService {
 
     if (params.direction === 'RETURN') {
       // Comes back to the shop floor, so it is sellable again.
-      await tx.stockLevel.update({ where: key, data: { quantity: { increment: params.quantity }, onConsignment: { decrement: params.quantity } } });
-      await movement('CONSIGNMENT_RETURN', params.quantity);
+      const updated = await tx.stockLevel.update({ where: key, data: { quantity: { increment: params.quantity }, onConsignment: { decrement: params.quantity } } });
+      await movement('CONSIGNMENT_RETURN', params.quantity, updated.quantity);
       return;
     }
 
     // SOLD: it leaves for good, so only the consignment bucket drops.
-    await tx.stockLevel.update({ where: key, data: { onConsignment: { decrement: params.quantity } } });
-    await movement('CONSIGNMENT_SOLD', -params.quantity);
+    const updated = await tx.stockLevel.update({ where: key, data: { onConsignment: { decrement: params.quantity } } });
+    await movement('CONSIGNMENT_SOLD', -params.quantity, updated.onConsignment);
   }
 
   /** Value a reseller is holding that is neither paid for nor returned. */
@@ -594,14 +601,15 @@ export class ConsignmentService {
         if (stillOut <= 0) continue;
         // The goods are gone: drop them from the consignment bucket and record
         // it as damage so the loss is visible rather than silently vanishing.
-        await tx.stockLevel.update({
+        const updated = await tx.stockLevel.update({
           where: { variantId_storeId: { variantId: line.variantId, storeId: consignment.storeId } },
           data: { onConsignment: { decrement: stillOut } },
         });
         await tx.stockMovement.create({
           data: {
             variantId: line.variantId, storeId: consignment.storeId,
-            type: 'DAMAGE', quantity: -stillOut,
+            type: 'DAMAGE', quantity: -stillOut, bucket: 'CONSIGNMENT',
+            quantityBefore: updated.onConsignment + stillOut, quantityAfter: updated.onConsignment,
             reference: consignment.reference, notes: `Written off: ${reason}`, createdBy: actor,
           },
         });
