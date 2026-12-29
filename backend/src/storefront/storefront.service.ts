@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import { bySize } from '../catalogue/size-range';
 import { PriceTier, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { storefrontOrigin } from '../common/storefront-origin';
@@ -89,7 +90,9 @@ export class StorefrontService {
     tier: PriceTier = 'RETAIL',
   ) {
     const sizeKey = this.sizeAttributeKey(product);
-    const variants = product.variants
+    // Every active size, in size order (36, 37 ... 45), in stock or not: one with no stock shows as Available to
+    // Order and can still be bought, sourced from the supplier.
+    const variants: any[] = bySize<any>(product.variants
       .filter((variant: any) => variant.isActive)
       .map((variant: any) => {
         const offer = offerByVariant.get(variant.id);
@@ -130,7 +133,7 @@ export class StorefrontService {
           // it rather than blocking the sale.
           canOrder: true,
         };
-      });
+      }));
 
     const inStock = variants.filter((variant: any) => variant.inStock);
     const prices = variants.map((variant: any) => variant.priceKes);
