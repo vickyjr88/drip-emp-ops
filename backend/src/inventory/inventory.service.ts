@@ -201,6 +201,30 @@ export class InventoryService {
   }
 
   /**
+   * A sourced item passing through for a customer who has already bought it: in when it reaches the shop, out when
+   * it is handed over. Logged so the movement history is complete, but never counted on the floor, so it cannot be
+   * sold to someone else and does not change the stock value. Before and after count this one line's pairs.
+   */
+  async logSourced(
+    client: Client,
+    m: { variantId: string; storeId: string; quantity: number; direction: 'IN' | 'OUT' | 'UNDO_IN'; orderId: string;
+      reference: string; source?: string; unitCostKes?: number | null; actor: string },
+  ) {
+    const [type, quantity, before, after, note] =
+      m.direction === 'IN' ? ['SOURCED_IN', m.quantity, 0, m.quantity, m.source ? `From ${m.source}` : undefined] as const
+      : m.direction === 'OUT' ? ['SOURCED_OUT', -m.quantity, m.quantity, 0, 'Handed to the customer'] as const
+      : ['SOURCED_IN', -m.quantity, m.quantity, 0, 'Delivery undone'] as const;
+    return client.stockMovement.create({
+      data: {
+        variantId: m.variantId, storeId: m.storeId, type, quantity, bucket: 'SOURCED',
+        quantityBefore: before, quantityAfter: after, orderId: m.orderId, reference: m.reference, notes: note,
+        unitCostKes: m.unitCostKes !== null && m.unitCostKes !== undefined ? new Prisma.Decimal(m.unitCostKes) : undefined,
+        createdBy: m.actor,
+      },
+    });
+  }
+
+  /**
    * What the stock in each shop is worth, now or at the end of any earlier day.
    *
    * Valued at each variant's current cost, because that is the only cost the data holds for older stock: a variant

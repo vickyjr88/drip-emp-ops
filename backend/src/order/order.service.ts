@@ -500,8 +500,11 @@ export class OrderService {
    * setStatus: it tracks a promise to source an item rather than a stock
    * movement, so it never touches StockLevel.
    */
-  async updateLineFulfillment(orderId: string, lineId: string, dto: UpdateOrderLineFulfillmentDto) {
-    const line = await this.prisma.orderLine.findUnique({ where: { id: lineId } });
+  async updateLineFulfillment(orderId: string, lineId: string, dto: UpdateOrderLineFulfillmentDto, actor = 'system') {
+    const line = await this.prisma.orderLine.findUnique({
+      where: { id: lineId },
+      include: { order: { select: { orderNumber: true, storeId: true } }, sourcing: { include: { supplier: { select: { name: true } } } } },
+    });
     if (!line || line.orderId !== orderId) throw new NotFoundException(`Line ${lineId} not found on order ${orderId}`);
     if (line.fulfillmentType !== 'SUPPLIER_ORDER') {
       throw new BadRequestException('Only a SUPPLIER_ORDER line has a fulfillment sequence to advance.');
@@ -515,16 +518,33 @@ export class OrderService {
         }.`,
       );
     }
-    if (dto.status === 'ORDERED_FROM_SUPPLIER' && !dto.supplierInvoiceId && !line.supplierInvoiceId) {
-      throw new BadRequestException('Link the supplier invoice this was bought in against before marking it ordered.');
+    // Either a supplier bill or the quick sourcing record (which shop or supplier) says where it is coming from.
+    if (dto.status === 'ORDERED_FROM_SUPPLIER' && !dto.supplierInvoiceId && !line.supplierInvoiceId && !line.sourcing) {
+      throw new BadRequestException('Say which shop or supplier this is coming from (Sourcing), or link the supplier invoice, before marking it ordered.');
     }
 
-    return this.prisma.orderLine.update({
-      where: { id: lineId },
-      data: {
-        fulfillmentStatus: dto.status,
-        ...(dto.supplierInvoiceId ? { supplierInvoiceId: dto.supplierInvoiceId } : {}),
-      },
+    return this.prisma.$transaction(async (tx) => {
+      const updated = await tx.orderLine.update({
+        where: { id: lineId },
+        data: {
+          fulfillmentStatus: dto.status,
+          ...(dto.supplierInvoiceId ? { supplierInvoiceId: dto.supplierInvoiceId } : {}),
+        },
+      });
+      // Arriving and being handed over are logged as pass-through movements, never on the shop's own count.
+      const unit = line.sourcing?.costKes ? Number(line.sourcing.costKes) / line.quantity : null;
+      const log = (direction: 'IN' | 'OUT') => this.inventory.logSourced(tx, {
+        variantId: line.variantId, storeId: line.order.storeId, quantity: line.quantity, direction, orderId,
+        reference: line.order.orderNumber, source: line.sourcing?.supplier.name, unitCostKes: unit, actor,
+      });
+      if (dto.status === 'RECEIVED') {
+        await log('IN');
+        if (line.sourcing && !line.sourcing.deliveredAt) {
+          await tx.lineSourcing.update({ where: { id: line.sourcing.id }, data: { deliveredAt: new Date(), updatedBy: actor } });
+        }
+      }
+      if (dto.status === 'HANDED_TO_CUSTOMER') await log('OUT');
+      return updated;
     });
   }
 

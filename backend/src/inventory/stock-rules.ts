@@ -76,6 +76,8 @@ export type Counts = { quantity: number; onConsignment: number };
 
 /** How one movement changed the floor count and the consignment count. */
 export function effectOf(m: ReplayMovement): Counts {
+  // A sourced item passes through for a customer who already bought it: never part of either count.
+  if (m.bucket === 'SOURCED') return { quantity: 0, onConsignment: 0 };
   if (m.bucket === 'CONSIGNMENT') return { quantity: 0, onConsignment: m.quantity };
   if (m.type === 'CONSIGNMENT_OUT' || m.type === 'CONSIGNMENT_RETURN') {
     // Leaves the floor for a reseller, or comes back: the consignment count moves the other way.

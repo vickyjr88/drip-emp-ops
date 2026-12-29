@@ -595,6 +595,9 @@ model EmailLog {
 model Supplier {
   id               String                            @id @default(uuid())
   name             String
+  /// SHOP for another shop the item is bought from on the spot, SUPPLIER for a wholesaler or importer.
+  kind             SupplierKind                      @default(SUPPLIER)
+  sourcings        LineSourcing[]
   contactName      String?
   email            String?
   phone            String?
@@ -608,6 +611,37 @@ model Supplier {
   payments         SupplierPayment[]
   reconciliations  SupplierStatementReconciliation[]
   journalLines     JournalLine[]
+}
+
+enum SupplierKind {
+  SUPPLIER
+  SHOP
+}
+
+/// Where a SUPPLIER_ORDER line came from: which shop or supplier, what it cost, whether it has arrived and whether
+/// they have been paid. Kept light on purpose so it can be filled in on a phone at the counter; a supplier bill is not
+/// required. Writes no journal entry.
+model LineSourcing {
+  id          String    @id @default(uuid())
+  orderLine   OrderLine @relation(fields: [orderLineId], references: [id], onDelete: Cascade)
+  orderLineId String    @unique
+  supplier    Supplier  @relation(fields: [supplierId], references: [id])
+  supplierId  String
+  /// What the whole line costs from them (all its pairs). Null until known.
+  costKes     Decimal?
+  /// Paid to them so far. Owed is costKes less this.
+  paidKes     Decimal   @default(0)
+  paidAt      DateTime?
+  /// When it reached the shop. Null while still to come.
+  deliveredAt DateTime?
+  notes       String?
+  createdBy   String    @default("system")
+  updatedBy   String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([supplierId])
+  @@index([deliveredAt])
 }
 
 enum SupplierInvoiceStatus {
@@ -1621,6 +1655,8 @@ model StockMovement {
 enum StockBucket {
   FLOOR
   CONSIGNMENT
+  /// Sourced for an order already sold: in the shop between arriving and being handed over, never for sale.
+  SOURCED
 }
 
 /// Why stock was adjusted by hand. Each reason has a direction, except a count correction, which sets the count.
@@ -1664,6 +1700,10 @@ enum StockMovementType {
   CONSIGNMENT_RETURN
   /// A reseller reported a sale: the goods are gone for good.
   CONSIGNMENT_SOLD
+  /// A sourced item reaching the shop for a customer who has already bought it. Bucket SOURCED: never on the floor.
+  SOURCED_IN
+  /// That item handed to the customer.
+  SOURCED_OUT
 }
 
 /// A customer order. Money owed and money paid are tracked separately so a
@@ -1978,6 +2018,8 @@ model OrderLine {
   /// guessing from the variant's costKes.
   supplierInvoice   SupplierInvoice?            @relation(fields: [supplierInvoiceId], references: [id])
   supplierInvoiceId String?
+  /// Which shop or supplier it came from, delivered, paid: the quick record, see LineSourcing.
+  sourcing          LineSourcing?
 
   /// A personalised kit: the saved design this line was bought with, and a frozen copy of what to print (name, number,
   /// font, artwork) taken at checkout so later edits to fonts or templates never change what was ordered. The print

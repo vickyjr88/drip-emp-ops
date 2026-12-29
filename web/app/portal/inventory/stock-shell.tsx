@@ -37,6 +37,7 @@ export function StockShell(props: {
   auth: ReturnType<typeof useStockAuth>;
   title: string;
   subtitle: string;
+  active?: 'inventory' | 'sourcing';
   children: ReactNode;
 }) {
   const { auth } = props;
@@ -73,7 +74,7 @@ export function StockShell(props: {
       <main className="lp-main-content portal-main is-authenticated">
         <section className="lp-container portal-auth-section">
           <PortalShell
-            active="inventory"
+            active={props.active ?? 'inventory'}
             tourUserId={profile.id}
             tourPermissions={profile.permissions || []}
             tourIsAdmin={profile.role === 'ADMIN' || (profile.roles || []).some((r) => r.name === 'ADMIN')}
@@ -91,6 +92,7 @@ export function StockShell(props: {
               <Link href="/portal/inventory">Levels</Link>
               <Link href="/portal/inventory/adjust">Adjust</Link>
               <Link href="/portal/inventory/value">Value</Link>
+              {hasPermission(profile, 'line-sourcing.read') ? <Link href="/portal/sourcing">Sourcing</Link> : null}
             </nav>
             {props.children}
           </PortalShell>
