@@ -25,6 +25,7 @@ export type PortalNavKey =
   | 'resellerApplications'
   | 'resellerPayouts'
   | 'campaigns'
+  | 'push'
   | 'consignments'
   | 'offers'
   | 'customers'
@@ -69,6 +70,7 @@ const PAGE_TITLES: Record<PortalNavKey, string> = {
   resellerApplications: 'Reseller Applications',
   resellerPayouts: 'Reseller Payouts',
   campaigns: 'Marketing Campaigns',
+  push: 'Push notifications',
   consignments: 'Consignments',
   offers: 'Offers',
   customers: 'Customers',

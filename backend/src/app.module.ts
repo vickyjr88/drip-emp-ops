@@ -71,6 +71,7 @@ import { DailyReportModule } from './daily-report/daily-report.module';
 import { SalesReportModule } from './sales-report/sales-report.module';
 import { BiModule } from './bi/bi.module';
 import { SocialPostingModule } from './social-posting/social-posting.module';
+import { PushModule } from './push/push.module';
 import { CredentialsModule } from './credentials/credentials.module';
 import { ShareKitModule } from './share-kit/share-kit.module';
 import { ReviewsModule } from './reviews/reviews.module';
@@ -83,6 +84,7 @@ import { PdfModule } from './pdf/pdf.module';
 
 @Module({
   imports: [
+    PushModule,
     StoreModule,
     ProductCategoryModule,
     ProductModule,

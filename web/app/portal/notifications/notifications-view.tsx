@@ -71,7 +71,8 @@ export function NotificationsView() {
   const [draft, setDraft] = useState<Draft | null>(null);
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [testResult, setTestResult] = useState<Delivery | null>(null);
-  const [busy, setBusy] = useState<'save' | 'test' | null>(null);
+  const [busy, setBusy] = useState<'save' | 'test' | 'push' | null>(null);
+  const [push, setPush] = useState<{ orderUpdates: boolean; signedIn: number; configured: boolean } | null>(null);
   const [errorMessage, setErrorMessage] = useErrorState();
   const [feedback, setFeedback] = useFeedbackState();
 
@@ -91,6 +92,10 @@ export function NotificationsView() {
       setSettings(s);
       setDraft(draftOf(s));
       setAlerts(a);
+      // App push settings are optional here: a role without push permissions simply does not see the switch.
+      apiRequest<{ orderUpdates: boolean; signedIn: number; configured: boolean }>('/push/settings', { method: 'GET' }, authToken)
+        .then(setPush)
+        .catch(() => setPush(null));
     } catch (error) {
       setErrorMessage(error);
     }
@@ -146,6 +151,18 @@ export function NotificationsView() {
     try {
       setTestResult(await apiRequest<Delivery>('/alerts/test', { method: 'POST' }, token!));
       await load(token!);
+    } catch (error) {
+      setErrorMessage(errorText(error));
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function onOrderPush(on: boolean) {
+    setBusy('push');
+    try {
+      setPush(await apiRequest<{ orderUpdates: boolean; signedIn: number; configured: boolean }>('/push/settings', { method: 'PUT', body: JSON.stringify({ orderUpdates: on }) }, token!));
+      setFeedback(on ? 'Customers signed in to the app will get a push when their order moves on.' : 'Order update pushes are off.');
     } catch (error) {
       setErrorMessage(errorText(error));
     } finally {
@@ -225,6 +242,23 @@ export function NotificationsView() {
                     </div>
                   ) : <p className="portal-muted">Your role can see these settings but not change them.</p>}
                 </article>
+
+                {push ? (
+                  <article className="portal-card" style={{ marginBottom: 20 }}>
+                    <div className="portal-card-header-row">
+                      <h2 style={{ margin: 0 }}>App push: order updates</h2>
+                      <label style={{ display: 'inline-flex', gap: 8, alignItems: 'center' }}>
+                        <input type="checkbox" checked={push.orderUpdates} disabled={busy === 'push' || !hasPermission(profile, 'push-setting.update')} onChange={(e) => void onOrderPush(e.target.checked)} />
+                        Push order updates to customers
+                      </label>
+                    </div>
+                    <p className="portal-muted" style={{ marginBottom: 0 }}>
+                      When an order is paid, packed, on its way, delivered or cancelled, the customer who placed it gets a push on every phone signed in to the Drip Emporium app with their account
+                      ({push.signedIn} signed-in phone{push.signedIn === 1 ? '' : 's'} now). Group messages are sent from <Link href="/portal/push">Marketing, Push notifications</Link>.
+                      {!push.configured ? ' Push is not connected on this server yet, so nothing is sent.' : ''}
+                    </p>
+                  </article>
+                ) : null}
 
                 <CollapseCard title="What you are told about" summary={`${settings.kindList.length} kinds`} defaultOpen style={{ marginBottom: 20 }}>
                   <p className="portal-muted" style={{ marginTop: 0 }}>Tick where each should go. Everything starts on. “Act now” ones are worth a reply while the person is still thinking about it.</p>

@@ -35,6 +35,9 @@ export async function middleware(request: NextRequest) {
   const { pathname, searchParams } = request.nextUrl;
   const legacyHost = request.headers.get(LEGACY_HOST_HEADER);
 
+  // Android fetches this on www too, to verify App Links for that host, and does not follow redirects.
+  if (pathname === '/.well-known/assetlinks.json') return NextResponse.next();
+
   if (legacyHost) {
     let target = legacyHostTarget(legacyHost.toLowerCase(), pathname, searchParams);
     const slug = shopProductSlug(target.split('?')[0]);
