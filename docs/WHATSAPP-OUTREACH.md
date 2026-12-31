@@ -53,6 +53,21 @@ rather than an edit, because an approved template cannot be reworded without goi
 
 > Hi {{1}}, merry Christmas from Drip Emporium! 🎄 Get KES 300 off every order with code XMAS300 until the end of 31 December. Shop at https://dripemporium.store or show the code in our shop. Reply STOP to opt out.
 
+### Seasonal greetings
+
+A greeting takes the first name only and names no voucher, so it can be sent any day, but it follows the same marketing rules
+as an offer (window, daily cap, retail customers only, subscribed contacts only).
+
+| Template name | Screen label | Setting to rename it |
+|---|---|---|
+| `drip_new_year_2027` | Happy New Year 2027 greeting | `WHATSAPP_TEMPLATE_NEW_YEAR` |
+
+`drip_new_year_2027` (Marketing, English), submitted to Meta on 31 Dec 2026 (template id 1413205780745709):
+
+> Hi {{1}}, Happy New Year from all of us at Drip Emporium! 🎉
+> Thank you for shopping with us in 2026. You made our year. We're stocking up on fresh sneakers and streetwear for 2027, and you'll be the first to know when they land.
+> Shop anytime at dripemporium.store or just reply here and we'll help you pick your next pair.
+
 Until Meta approves it, a send fails with 132001 ("template name does not exist"), as the first Jamhuri batch did on 12 Dec:
 check its status in WhatsApp Manager before sending a batch.
 

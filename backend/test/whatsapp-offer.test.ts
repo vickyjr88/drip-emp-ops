@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { OFFER_VOUCHER, templateFor, templateParams } from '../src/whatsapp-outreach/whatsapp-outreach.kinds';
+import { OFFER_VOUCHER, isCampaign, templateFor, templateParams } from '../src/whatsapp-outreach/whatsapp-outreach.kinds';
 import { WhatsAppOutreachService } from '../src/whatsapp-outreach/whatsapp-outreach.service';
 
 // 10:00 Nairobi on Saturday 12 December 2026; the voucher ends at 23:59:59 Nairobi on Monday 14 December.
@@ -144,4 +144,38 @@ test('the offer sent to customers follows the same window and voucher rules, and
   assert.deepEqual(out.results.map((r) => [r.customerId, r.outcome]), [['r', 'SENT'], ['w', 'SKIPPED']]);
   assert.deepEqual(h.calls[0].params, ['Ruth']);
   await assert.rejects(h.service.send({ kind: 'JAMHURI', customerIds: ['r'], triggeredBy: 's', now: NIGHT }), /08:00 and 20:00/);
+});
+
+test('the New Year greeting takes the first name only, names no voucher, and is a campaign', () => {
+  assert.equal(templateFor('NEW_YEAR'), 'drip_new_year_2027');
+  assert.deepEqual(templateParams('NEW_YEAR', 'wanjiku muthoni', null), ['Wanjiku']);
+  assert.deepEqual(templateParams('NEW_YEAR', '0722000001', null), ['there']);
+  assert.equal(OFFER_VOUCHER.NEW_YEAR, undefined);
+  assert.equal(isCampaign('NEW_YEAR'), true);
+  assert.equal(isCampaign('APP'), false);
+});
+
+test('the New Year greeting goes out with no voucher, but keeps the window, the daily cap and skips trade customers', async () => {
+  const customers = [
+    { id: 'r', firstName: 'Ruth', lastName: 'K', phone: '0722000001', isActive: true, priceTier: 'RETAIL' },
+    { id: 'w', firstName: 'Wally', lastName: 'S', phone: '0722000002', isActive: true, priceTier: 'WHOLESALE' },
+  ];
+  // No voucher exists at all: a greeting does not need one.
+  const h = harness({ voucher: null });
+  (h.service as any).prisma.customer.findMany = async () => customers;
+  const out = await h.service.send({ kind: 'NEW_YEAR', customerIds: ['r', 'w'], triggeredBy: 's', now: AFTER_OFFER });
+  assert.deepEqual(out.results.map((r) => [r.customerId, r.outcome]), [['r', 'SENT'], ['w', 'SKIPPED']]);
+  assert.deepEqual(h.calls, [{ to: '254722000001', params: ['Ruth'], template: 'drip_new_year_2027' }]);
+  await assert.rejects(h.service.send({ kind: 'NEW_YEAR', customerIds: ['r'], triggeredBy: 's', now: NIGHT }), /08:00 and 20:00/);
+
+  const capped = harness({ voucher: null, sentToday: 1_000_000 });
+  (capped.service as any).prisma.customer.findMany = async () => customers;
+  const none = await capped.service.send({ kind: 'NEW_YEAR', customerIds: ['r'], triggeredBy: 's', now: AFTER_OFFER });
+  assert.equal(none.sent, 0);
+  assert.equal(capped.calls.length, 0);
+
+  const contacts = harness({ voucher: null, contacts: [c('1', '254722000009', 'amina')] });
+  const toContacts = await contacts.service.sendToContacts({ kind: 'NEW_YEAR', contactIds: ['1'], triggeredBy: 's', now: AFTER_OFFER });
+  assert.equal(toContacts.sent, 1);
+  assert.deepEqual(contacts.calls[0].params, ['Amina']);
 });
