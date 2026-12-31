@@ -9,6 +9,7 @@ import {
   KIND_LABELS,
   NAME_ONLY_KINDS,
   OFFER_VOUCHER,
+  isCampaign,
   OUTREACH_KINDS,
   safeUrl,
   templateFor,
@@ -115,6 +116,7 @@ export class WhatsAppOutreachService {
       // The offer text is complete in the template apart from the name.
       JAMHURI: null,
       CHRISTMAS: null,
+      NEW_YEAR: null,
     };
   }
 
@@ -128,7 +130,7 @@ export class WhatsAppOutreachService {
   }
 
   /**
-   * The rules for a marketing batch: an offer goes out only while its voucher is live, and nothing goes out outside 08:00-20:00
+   * The rules for a marketing batch (offers and greetings): an offer goes out only while its voucher is live, and nothing goes out outside 08:00-20:00
    * Nairobi. Returns how many more template messages may be sent today under the daily cap (shared with the onboarding sequence).
    */
   private async campaignAllowance(kind: OutreachKind, now: Date = new Date()): Promise<number> {
@@ -242,8 +244,9 @@ export class WhatsAppOutreachService {
   async send(params: { kind: OutreachKind; customerIds: string[]; force?: boolean; triggeredBy: string; now?: Date }): Promise<{ sent: number; failed: number; skipped: number; results: OutreachResult[] }> {
     if (!this.whatsapp.isConfigured) throw new BadRequestException('WhatsApp is not configured on this server (WHATSAPP_PHONE_NUMBER_ID / WHATSAPP_ACCESS_TOKEN).');
     const link = (await this.links())[params.kind];
-    // An offer is a marketing campaign: the voucher must be live, the window open, and the daily cap is respected.
-    const isOffer = Boolean(OFFER_VOUCHER[params.kind]);
+    // Offers and seasonal greetings are marketing campaigns: the window must be open and the daily cap is respected; an offer's
+    // voucher must also be live.
+    const isOffer = isCampaign(params.kind);
     let allowance = isOffer ? await this.campaignAllowance(params.kind, params.now) : Number.POSITIVE_INFINITY;
     if (needsLink(params.kind) && !link) {
       throw new BadRequestException(
@@ -294,7 +297,7 @@ export class WhatsAppOutreachService {
         continue;
       }
       if (isOffer && customer.priceTier && customer.priceTier !== 'RETAIL') {
-        results.push({ customerId: id, name, phone, outcome: 'SKIPPED', detail: 'Trade customer (offers are for retail)' });
+        results.push({ customerId: id, name, phone, outcome: 'SKIPPED', detail: 'Trade customer (marketing messages are for retail)' });
         continue;
       }
       if (allowance <= 0) {

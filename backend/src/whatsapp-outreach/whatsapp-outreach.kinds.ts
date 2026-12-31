@@ -24,16 +24,29 @@
  *                       midnight on Monday 14 December. Shop at https://dripemporium.store or show the code in our shop. Reply STOP to opt out.
  *   drip_christmas_offer Hi {{1}}, merry Christmas from Drip Emporium! 🎄 Get KES 300 off every order with code XMAS300 until the end of
  *                       31 December. Shop at https://dripemporium.store or show the code in our shop. Reply STOP to opt out.
+ *
+ * Seasonal greetings take the first name only ({{1}}) and name no voucher, so they can be sent any day in the send window:
+ *
+ *   drip_new_year_2027  Hi {{1}}, Happy New Year from all of us at Drip Emporium! 🎉 / Thank you for shopping with us in 2026. You made
+ *                       our year. We're stocking up on fresh sneakers and streetwear for 2027, and you'll be the first to know when they
+ *                       land. / Shop anytime at dripemporium.store or just reply here and we'll help you pick your next pair.
  */
-export type OutreachKind = 'APP' | 'GROUP' | 'REVIEW' | 'GOOGLE_REVIEW' | 'SHOE_RANGE' | 'LOCATION' | 'JAMHURI' | 'CHRISTMAS';
+export type OutreachKind = 'APP' | 'GROUP' | 'REVIEW' | 'GOOGLE_REVIEW' | 'SHOE_RANGE' | 'LOCATION' | 'JAMHURI' | 'CHRISTMAS' | 'NEW_YEAR';
 
-export const OUTREACH_KINDS: OutreachKind[] = ['APP', 'GROUP', 'REVIEW', 'GOOGLE_REVIEW', 'SHOE_RANGE', 'LOCATION', 'JAMHURI', 'CHRISTMAS'];
+export const OUTREACH_KINDS: OutreachKind[] = ['APP', 'GROUP', 'REVIEW', 'GOOGLE_REVIEW', 'SHOE_RANGE', 'LOCATION', 'JAMHURI', 'CHRISTMAS', 'NEW_YEAR'];
 
 /** Templates with one variable, the first name, and no link. */
-export const NAME_ONLY_KINDS: OutreachKind[] = ['JAMHURI', 'CHRISTMAS'];
+export const NAME_ONLY_KINDS: OutreachKind[] = ['JAMHURI', 'CHRISTMAS', 'NEW_YEAR'];
 
 /** Offer messages: each names a voucher code, and is sent only while that voucher is live (active, started, not ended). */
 export const OFFER_VOUCHER: Partial<Record<OutreachKind, string>> = { JAMHURI: 'JAMHURI500', CHRISTMAS: 'XMAS300' };
+
+/**
+ * Marketing broadcasts: offers and seasonal greetings. These go out only in the 08:00-20:00 Nairobi window, count against the
+ * daily cap, and are never sent to trade (reseller/wholesale) customers. An offer also needs its voucher live.
+ */
+export const CAMPAIGN_KINDS: OutreachKind[] = ['JAMHURI', 'CHRISTMAS', 'NEW_YEAR'];
+export const isCampaign = (kind: OutreachKind): boolean => CAMPAIGN_KINDS.includes(kind);
 
 /** The template's variables for one person: none, the first name, or the first name and the link. */
 export const templateParams = (kind: OutreachKind, firstName: string | null | undefined, link: string | null): string[] => {
@@ -57,6 +70,7 @@ export const KIND_LABELS: Record<OutreachKind, string> = {
   LOCATION: 'Where to find us',
   JAMHURI: 'Jamhuri Day offer: KES 500 off with JAMHURI500',
   CHRISTMAS: 'Christmas offer: KES 300 off every order with XMAS300',
+  NEW_YEAR: 'Happy New Year 2027 greeting',
 };
 
 export const DEFAULT_APP_URL = 'https://play.google.com/store/apps/details?id=com.dripemporium.app';
@@ -73,6 +87,7 @@ export const templateFor = (kind: OutreachKind): string =>
     LOCATION: process.env.WHATSAPP_TEMPLATE_LOCATION || 'shop_location',
     JAMHURI: process.env.WHATSAPP_TEMPLATE_JAMHURI || 'drip_jamhuri_offer',
     CHRISTMAS: process.env.WHATSAPP_TEMPLATE_CHRISTMAS || 'drip_christmas_offer',
+    NEW_YEAR: process.env.WHATSAPP_TEMPLATE_NEW_YEAR || 'drip_new_year_2027',
   })[kind];
 
 /** Only web links are sent: whatever is stored in the site content is used in a message to a customer. */
