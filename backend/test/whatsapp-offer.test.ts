@@ -27,13 +27,18 @@ function harness(opts: {
     whatsappOutreach: {
       count: async () => opts.sentToday ?? 0,
       findMany: async ({ where }: any) =>
-        (opts.received ?? []).filter((r) => r.kind === where.kind && (!where.phone?.in || where.phone.in.includes(r.phone))),
+        // The messaging-limit count asks for every accepted send of the last 24 hours (no kind): one different person per send.
+        where.kind === undefined && where.status === 'SENT' && where.createdAt
+          ? Array.from({ length: opts.sentToday ?? 0 }, (_, i) => ({ phone: `2547990${String(i).padStart(5, '0')}` }))
+          : (opts.received ?? []).filter((r) => r.kind === where.kind && (!where.phone?.in || where.phone.in.includes(r.phone))),
       create: async ({ data }: any) => created.push(data),
     },
     whatsappContact: {
       findMany: async ({ where }: any) => contacts.filter((c) => (where.id?.in ? where.id.in.includes(c.id) : c.subscribed)),
       findFirst: async ({ where }: any) => ((opts.stopped ?? []).includes(where.phone) ? { id: 'x' } : null),
     },
+    dailyReportRun: { findMany: async () => [] },
+    adminAlert: { findMany: async () => [] },
     customer: { findMany: async () => (opts.trade?.customers ?? []).map((phone) => ({ phone })) },
     supplier: { findMany: async () => (opts.trade?.suppliers ?? []).map((phone) => ({ phone })) },
   };
@@ -117,10 +122,11 @@ test('nothing goes out outside 08:00-20:00 Nairobi, or once the voucher has ende
   for (const h of [night, late, off, missing]) assert.equal(h.calls.length, 0);
 });
 
-test('the daily cap, shared with everything else sent today, stops the batch part-way', async () => {
-  process.env.WHATSAPP_DAILY_SEND_CAP = '200';
+test('the messaging limit, shared with everything sent in the last 24 hours, stops the batch part-way', async () => {
+  // No Meta tier in the harness, so the fallback of 250 applies; cart follow-ups keep 40 of it, so marketing may reach 210 people.
+  delete process.env.WHATSAPP_DAILY_SEND_CAP;
   const contacts = [c('1', '254700000011', 'A'), c('2', '254700000012', 'B'), c('3', '254700000013', 'C')];
-  const { service, calls } = harness({ contacts, sentToday: 198 });
+  const { service, calls } = harness({ contacts, sentToday: 208 });
   const out = await service.sendToContacts({ kind: 'JAMHURI', contactIds: ['1', '2', '3'], triggeredBy: 's', now: MORNING });
   assert.deepEqual(out.results.map((r) => r.outcome), ['SENT', 'SENT', 'SKIPPED']);
   assert.match(out.results[2].detail ?? '', /limit is reached/);
@@ -168,7 +174,7 @@ test('the New Year greeting goes out with no voucher, but keeps the window, the 
   assert.deepEqual(h.calls, [{ to: '254722000001', params: ['Ruth'], template: 'drip_new_year_2027' }]);
   await assert.rejects(h.service.send({ kind: 'NEW_YEAR', customerIds: ['r'], triggeredBy: 's', now: NIGHT }), /08:00 and 20:00/);
 
-  const capped = harness({ voucher: null, sentToday: 1_000_000 });
+  const capped = harness({ voucher: null, sentToday: 300 });
   (capped.service as any).prisma.customer.findMany = async () => customers;
   const none = await capped.service.send({ kind: 'NEW_YEAR', customerIds: ['r'], triggeredBy: 's', now: AFTER_OFFER });
   assert.equal(none.sent, 0);

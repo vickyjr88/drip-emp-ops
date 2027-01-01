@@ -1,5 +1,7 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, Optional } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { WhatsappLimitService } from '../daily-report/whatsapp-limit.service';
+import { followUpReserve } from '../daily-report/whatsapp-limit';
 import { PrismaService } from '../prisma/prisma.service';
 import { WhatsAppService } from '../daily-report/whatsapp.service';
 import { PageContentService } from '../page-content/page-content.service';
@@ -35,7 +37,6 @@ export type OutreachResult = {
 export type ContactOutreachResult = { contactId: string; name: string; phone: string | null; outcome: 'SENT' | 'FAILED' | 'SKIPPED'; detail?: string };
 
 const MAX_UNSENT_IDS = 1000;
-const dailyCap = () => Number(process.env.WHATSAPP_DAILY_SEND_CAP || 200);
 /** A short pause between sends keeps a batch well inside the API's rate limits and its request time bounded. */
 const PAUSE_MS = 150;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -95,7 +96,12 @@ export class WhatsAppOutreachService {
     private readonly prisma: PrismaService,
     private readonly whatsapp: WhatsAppService,
     private readonly pages: PageContentService,
-  ) {}
+    @Optional() limits?: WhatsappLimitService,
+  ) {
+    this.limits = limits ?? new WhatsappLimitService(prisma, whatsapp);
+  }
+
+  private readonly limits: WhatsappLimitService;
 
   /**
    * The link each message carries. The group and review links are the ones edited under Site content > Footer. They are
@@ -137,8 +143,21 @@ export class WhatsAppOutreachService {
     const offer = await this.offer(kind, now);
     if (offer && !offer.live) throw new BadRequestException(`The ${offer.code} offer is not live, so "${KIND_LABELS[kind]}" is not sent.`);
     if (!inSendWindow(now)) throw new BadRequestException('Marketing messages go out between 08:00 and 20:00 Nairobi time. Try again then.');
-    const sentToday = await this.prisma.whatsappOutreach.count({ where: { status: 'SENT', createdAt: { gte: startOfNairobiDay(now) } } });
-    return Math.max(0, dailyCap() - sentToday);
+    // Meta's messaging limit over the last 24 hours, shared with every other template sender; cart follow-ups keep their reserve.
+    return this.limits.allowance(now, followUpReserve());
+  }
+
+  private async limitStatus() {
+    const reserve = followUpReserve();
+    const l = await this.limits.status(new Date(), reserve);
+    return {
+      dailyCap: Number.isFinite(l.limit) ? l.limit : null,
+      sentToday: l.used,
+      capLeft: Number.isFinite(l.remaining) ? l.remaining : null,
+      capReserve: reserve,
+      limitTier: l.tier,
+      limitSource: l.source,
+    };
   }
 
   async status() {
@@ -159,8 +178,9 @@ export class WhatsAppOutreachService {
         await Promise.all(OUTREACH_KINDS.filter((k) => OFFER_VOUCHER[k]).map(async (k) => [k, await this.offer(k)] as const)),
       ),
       sendWindowOpen: inSendWindow(new Date()),
-      dailyCap: dailyCap(),
-      sentToday: await this.prisma.whatsappOutreach.count({ where: { status: 'SENT', createdAt: { gte: startOfNairobiDay(new Date()) } } }),
+      // Meta's messaging limit (people per rolling 24 hours) and how many it has left for a marketing batch now. The names
+      // dailyCap and sentToday are kept for the screen: they now mean the limit and the people messaged in the last 24 hours.
+      ...(await this.limitStatus()),
     };
   }
 

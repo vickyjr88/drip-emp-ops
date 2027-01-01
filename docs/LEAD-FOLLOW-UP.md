@@ -57,7 +57,7 @@ Sample values for the review form: `Wanjiku`, `Nike Air Force 1 (size 42)`, `htt
 
 ## The backlog
 
-When it goes live, every lead from the last 30 days that is still open and never followed up is picked up, **newest first, 10 at a time every 5 minutes** (`LEAD_FOLLOWUP_BATCH`), a little over a second apart, inside 08:00-20:00. A lead that already had the old 24-hour email is not emailed again but still gets the WhatsApp message. The WhatsApp daily cap is shared with the onboarding sequence (`WHATSAPP_DAILY_SEND_CAP`, 200), and follow-ups may use a **reserve of 40 beyond it** (`LEAD_FOLLOWUP_RESERVE`) so onboarding messages cannot starve them. When the day's cap is spent, the rest wait until tomorrow.
+When it goes live, every lead from the last 30 days that is still open and never followed up is picked up, **newest first, 10 at a time every 5 minutes** (`LEAD_FOLLOWUP_BATCH`), a little over a second apart, inside 08:00-20:00. A lead that already had the old 24-hour email is not emailed again but still gets the WhatsApp message. WhatsApp's messaging limit (different people per rolling 24 hours, read from Meta: 250 until the business is verified) is shared with every other template sender. Follow-ups may use all of it, and marketing leaves a **reserve of 40** of it for them (`LEAD_FOLLOWUP_RESERVE`) so onboarding and offers cannot starve them. When it is spent, the rest wait. See WHATSAPP-OUTREACH.md, "The messaging limit".
 
 On 24 Nov 2026 production had 18 open leads in the window (2 WhatsApp orders, 16 abandoned carts, 14 different phone numbers, 15 already given the old reminder), so the backlog clears in the first run or two after the templates are approved.
 

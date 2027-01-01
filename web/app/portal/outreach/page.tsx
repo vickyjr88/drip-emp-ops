@@ -26,7 +26,7 @@ import './outreach.css';
 type Kind = 'APP' | 'GROUP' | 'REVIEW' | 'GOOGLE_REVIEW' | 'SHOE_RANGE' | 'LOCATION' | 'JAMHURI' | 'CHRISTMAS' | 'NEW_YEAR';
 type KindStatus = { kind: Kind; label: string; template: string; link: string | null; linkReady: boolean; fixedText?: boolean; nameOnly?: boolean };
 type Offer = { code: string; endsAt: string | null; live: boolean };
-type Status = { configured: boolean; kinds: KindStatus[]; offers?: Partial<Record<Kind, Offer>>; sendWindowOpen?: boolean; dailyCap?: number; sentToday?: number };
+type Status = { configured: boolean; kinds: KindStatus[]; offers?: Partial<Record<Kind, Offer>>; sendWindowOpen?: boolean; dailyCap?: number | null; sentToday?: number; capLeft?: number | null; capReserve?: number; limitTier?: string | null; limitSource?: 'meta' | 'fallback' };
 type Tab = 'results' | 'send' | 'activity';
 type ContactRecipient = { id: string; phone: string; name: string | null; subscribedAt: string; lastMessageAt: string; sent: Partial<Record<Kind, string>>; undeliverable?: Partial<Record<Kind, string>> };
 /** undeliverable: messages Meta failed with 131026 or 131049, by code. They are not sent again unless forced. */
@@ -245,10 +245,11 @@ export default function OutreachPage() {
   const offerBlocked = Boolean(offer && !offer.live);
   const canSend = hasPermission(profile, 'customer.update');
   const names = useMemo(() => new Map(rows.map((r) => [r.id, r.title])), [rows]);
-  // Offers and anything to the contacts list are marketing: they only go out 08:00 to 20:00 and count against the daily cap.
+  // Offers and anything to the contacts list are marketing: they only go out 08:00 to 20:00 and count against Meta's messaging
+  // limit (different people per rolling 24 hours). capLeft comes from the server, which keeps a reserve back for cart follow-ups.
   const marketing = audience === 'contacts' || Boolean(offer);
   const windowClosed = marketing && status?.sendWindowOpen === false;
-  const capLeft = status?.dailyCap ? Math.max(0, status.dailyCap - (status.sentToday ?? 0)) : null;
+  const capLeft = status?.capLeft ?? (status?.dailyCap ? Math.max(0, status.dailyCap - (status.sentToday ?? 0)) : null);
 
   const toggle = (id: string) => setSelected((prev) => {
     const next = new Set(prev);
@@ -292,7 +293,7 @@ export default function OutreachPage() {
         <>
           This sends a real WhatsApp message from the Drip Emporium number using the <strong>{current.template}</strong> template.
           {force ? ' People who already received it will get it again.' : ' Anyone who already received it is skipped.'}
-          {marketing && capLeft !== null ? ` At most ${capLeft} more can go today; the rest are skipped for tomorrow.` : ''}
+          {marketing && capLeft !== null ? ` At most ${capLeft} more can go now under WhatsApp's messaging limit; the rest are skipped, to send later.` : ''}
         </>
       ),
       confirmLabel: 'Send now',
@@ -405,8 +406,8 @@ export default function OutreachPage() {
                 {status.dailyCap ? (
                   <div className="ow-status-item ow-status-cap">
                     <div style={{ width: '100%' }}>
-                      <strong>Sent today</strong>
-                      <span>{status.sentToday ?? 0} of {status.dailyCap} · {capLeft} left</span>
+                      <strong>WhatsApp limit, last 24 hours</strong>
+                      <span title={`${status.limitSource === 'meta' ? `Meta's limit (${status.limitTier})` : 'Meta could not be asked: the set fallback'}. People messaged in the last 24 hours, of the limit.${status.capReserve ? ` ${status.capReserve} are kept for cart follow-ups.` : ''}`}>{status.sentToday ?? 0} of {status.dailyCap}{status.limitSource === 'meta' ? '' : ' (fallback)'} · {capLeft} left now</span>
                       <div className="ow-cap-track"><div className={`ow-cap-fill${capLeft === 0 ? ' is-full' : ''}`} style={{ width: `${Math.min(100, ((status.sentToday ?? 0) / status.dailyCap) * 100)}%` }} /></div>
                     </div>
                   </div>
@@ -567,7 +568,7 @@ export default function OutreachPage() {
                   <div className="ow-sendbar-text">
                     <strong>{selected.size ? plural(selected.size) : `No ${noun}s`} selected</strong> · {current?.label}
                     {sendDisabledReason && selected.size ? <small className="is-bad">{sendDisabledReason}</small>
-                      : marketing && capLeft !== null ? <small className={capLeft < selected.size ? 'is-bad' : ''}>{capLeft} more can go today{capLeft < selected.size ? `; ${selected.size - capLeft} will be skipped for tomorrow` : ''}.</small>
+                      : marketing && capLeft !== null ? <small className={capLeft < selected.size ? 'is-bad' : ''}>{capLeft} more can go now{capLeft < selected.size ? `; ${selected.size - capLeft} will be skipped, to send later` : ''}.</small>
                       : <small>{sendDisabledReason ?? (force ? 'People who already have it get it again.' : 'Anyone who already has it is skipped.')}</small>}
                   </div>
                   <button type="button" className="portal-primary-btn" onClick={() => void send()} disabled={Boolean(sendDisabledReason) || sending !== null}>

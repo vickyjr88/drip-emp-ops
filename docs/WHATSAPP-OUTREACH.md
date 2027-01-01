@@ -71,8 +71,8 @@ as an offer (window, daily cap, retail customers only, subscribed contacts only)
 Until Meta approves it, a send fails with 132001 ("template name does not exist"), as the first Jamhuri batch did on 12 Dec:
 check its status in WhatsApp Manager before sending a batch.
 
-Offers follow the marketing rules wherever they are sent from: 08:00 to 20:00 Nairobi only, the shared daily cap
-(`WHATSAPP_DAILY_SEND_CAP`, default 200, counted across every template message sent that day), and only retail customers.
+Offers follow the marketing rules wherever they are sent from: 08:00 to 20:00 Nairobi only, Meta's messaging limit (see
+"The messaging limit" below), and only retail customers.
 
 ## Who gets it: customers or people who messaged us
 
@@ -83,7 +83,7 @@ Step 2 of the screen has two lists:
   be reached too. Only subscribed contacts are listed, which leaves out anyone who replied STOP and every trade contact. A send
   re-checks each person: still subscribed, not a reseller, wholesaler or supplier (matched on the last 9 digits), not STOP,
   and not already sent this message (by phone number, whoever sent it). Any message to this list follows the 08:00 to 20:00
-  window and the daily cap; once the cap is reached the rest are reported as skipped, to send the next day.
+  window and the messaging limit; once it is reached the rest are reported as skipped, to send later.
 
 ## Where the links come from
 
@@ -164,8 +164,8 @@ notice and then 2 and 3 days apart (`WHATSAPP_SEQUENCE_DELAYS_HOURS=24,48,72`): 
   A sentence that merely contains the word is not an opt-out, and "cancel" is left out on purpose because people use it for orders.
   From then on **nothing** reaches that number: not the sequence, not a batch picked on the Outreach screen. **START** brings them back.
 - **Not subscribed, only recorded:** a number that belongs to a reseller, a wholesaler or a supplier.
-- **Guards:** messages go out 08:00 to 20:00 Nairobi time only; never more than `WHATSAPP_DAILY_SEND_CAP` (default 200) template
-  messages a day, under Meta's 250 for an unverified business; nobody is put through the sequence until the notice has actually been
+- **Guards:** messages go out 08:00 to 20:00 Nairobi time only; within Meta's messaging limit over the last 24 hours (read from
+  Meta, 250 for an unverified business; see "The messaging limit"), less the cart follow-up reserve; nobody is put through the sequence until the notice has actually been
   sent; a number that keeps failing is given up on after 5 tries. `WHATSAPP_AUTO_SUBSCRIBE=false` switches it off (STOP still works).
 - **Whose fault a failure is:** only a failure Meta pins on the number (for example 131026, not on WhatsApp) counts towards the 5
   tries, retried a day later. The shop's own problems never count and are retried in 6 hours: billing and account errors
@@ -236,7 +236,7 @@ brought each install. To change the address, edit `APP_STORE_URL`; it is not in 
 ## The screen: Results, Send a message, Activity
 
 Portal > WhatsApp Outreach has three tabs under a status strip (WhatsApp connected, marketing hours open or closed, messages sent
-today against the daily cap, and a countdown for any live offer). `?tab=results|send|activity` opens a tab directly.
+in the last 24 hours against Meta's messaging limit, and a countdown for any live offer). `?tab=results|send|activity` opens a tab directly.
 
 - **Results** (the default) answers "did it work?" for one message or every WhatsApp message the shop sends, over today, 7 days,
   30 days or all time. A live offer is shown first. Figures come from `GET /whatsapp-outreach/analytics?kind=&days=`
@@ -262,3 +262,23 @@ today against the daily cap, and a countdown for any live offer). `?tab=results|
 
 Attribution is by phone number, so an order placed under a different number from the one messaged is not counted, and a till
 order with no phone number can only appear under "found it another way".
+
+## The messaging limit (since Jan 2027)
+
+Meta limits how many **different people** a business may start a WhatsApp conversation with (send a template to) in any
+**rolling 24 hours**: 250 for an unverified business, 2,000 after business verification, then 10,000, 100,000 and unlimited.
+Until Jan 2027 the shop used a fixed 200 per Nairobi calendar day (`WHATSAPP_DAILY_SEND_CAP`), which was below the real 250 and
+counted a different window from Meta's.
+
+Now (`backend/src/daily-report/whatsapp-limit.ts` and `whatsapp-limit.service.ts`):
+
+- **The limit is read from Meta**: the phone number's `whatsapp_business_manager_messaging_limit` (or the older
+  `messaging_limit_tier`), e.g. `TIER_250`, asked at most hourly. When Meta cannot be asked it falls back to
+  `WHATSAPP_MESSAGING_LIMIT` (default 250). `WHATSAPP_DAILY_SEND_CAP`, if set, is only a lower ceiling; production does not set it.
+  Once the business is verified and Meta raises the tier, the shop follows within the hour with no change.
+- **Used** is every different person sent a template Meta accepted in the last 24 hours: outreach, onboarding, review requests and
+  cart follow-ups (`WhatsappOutreach`), the owner's daily report and staff alerts sent as a template. A message Meta later reports
+  as failed still counts, so the count is a little above WhatsApp Manager's and a send never goes over the real limit.
+- **Shared by every sender.** Cart follow-ups may use the whole limit; marketing (outreach batches, onboarding, review requests)
+  leaves `LEAD_FOLLOWUP_RESERVE` (default 40) of it for them while follow-ups are on.
+- The Outreach screen's status strip shows people messaged in the last 24 hours of the limit and how many more can go now.

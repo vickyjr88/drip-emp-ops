@@ -321,13 +321,13 @@ db('when WhatsApp is not set up or the day\'s limit is reached, the email still 
     assert.ok(row?.nextAttemptAt);
 
     h.control.configured = true;
-    process.env.WHATSAPP_DAILY_SEND_CAP = '0';
+    process.env.WHATSAPP_DAILY_SEND_CAP = '1'; // a limit of 1, all of it kept back for cart follow-ups
     const b = await h.order();
     await h.make().tick(NOON);
     row = await h.request(b.id);
     assert.equal(row?.emailStatus, 'SENT');
     assert.equal(row?.whatsappStatus, 'FAILED');
-    assert.match(row?.whatsappDetail ?? '', /daily limit of 0/);
+    assert.match(row?.whatsappDetail ?? '', /messaging limit for the last 24 hours was reached/);
     assert.equal(h.sent.whatsapp.length, 0);
   } finally { await h.cleanup(); }
 });

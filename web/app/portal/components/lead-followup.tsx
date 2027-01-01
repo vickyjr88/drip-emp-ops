@@ -78,7 +78,7 @@ type Summary = {
   channels: { whatsapp: boolean; email: boolean };
   counts: { waiting: number; dueNow: number; done: number; failed: number; skipped: number };
   reasons: Array<{ reason: string | null; count: number }>;
-  today: { whatsapp: number; emails: number; cap: number; remaining: number };
+  today: { whatsapp: number; emails: number; cap: number | null; remaining: number | null; usedLast24h?: number };
   estimate: { leads: number; perDay: number; days: number } | null;
   lastRun: { at: string; sent: number; emailed: number; closed: number } | null;
 };
@@ -152,7 +152,7 @@ export function LeadFollowUpPanel({ token, refreshKey }: { token: string; refres
         <div><dt>Failed</dt><dd>{summary.counts.failed}</dd></div>
         <div><dt>Skipped</dt><dd>{summary.counts.skipped}</dd></div>
         <div><dt>Sent today</dt><dd>{summary.today.whatsapp} WhatsApp, {summary.today.emails} email</dd></div>
-        <div><dt>WhatsApp left today</dt><dd>{summary.today.remaining} of {summary.today.cap}</dd></div>
+        <div><dt>WhatsApp limit left (24 h)</dt><dd>{summary.today.cap === null ? 'No limit' : `${summary.today.remaining} of ${summary.today.cap}`}</dd></div>
       </dl>
       {summary.estimate && summary.estimate.days > 1 ? <p className="portal-muted" style={{ marginTop: 8 }}>{summary.estimate.leads} leads are due; at {summary.estimate.perDay} a day that takes about {summary.estimate.days} days.</p> : null}
 

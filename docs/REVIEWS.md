@@ -51,7 +51,7 @@ Who is asked, and who is not:
 
 - Only **retail** orders in status Delivered. Never a reseller or wholesale buyer.
 - **Email** only to a real address. A phone-only customer has none, so the email is skipped (the reason is recorded) and they are asked on WhatsApp only.
-- **WhatsApp** only to a usable number, never to someone who replied **STOP**, only 08:00 to 20:00 Nairobi, and within the shared `WHATSAPP_DAILY_SEND_CAP`. The message is recorded in the WhatsApp log (kind `REVIEW_REQUEST`), so it counts towards the cap and Meta's delivery reports attach to it.
+- **WhatsApp** only to a usable number, never to someone who replied **STOP**, only 08:00 to 20:00 Nairobi, and within WhatsApp's shared messaging limit, less the cart follow-up reserve (WHATSAPP-OUTREACH.md, "The messaging limit"). The message is recorded in the WhatsApp log (kind `REVIEW_REQUEST`), so it counts towards the limit and Meta's delivery reports attach to it.
 - Someone with several orders is **not asked again within 14 days** of the last request, on that channel.
 - A customer who has **already reviewed** every pair in the order is not asked.
 - A channel that fails is retried on its own; the one that worked is never sent again. A request caught mid-send by a crash is left alone rather than risk a second message.

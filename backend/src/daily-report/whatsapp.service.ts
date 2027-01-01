@@ -109,4 +109,27 @@ export class WhatsAppService {
       return { delivered: false, error: message };
     }
   }
+
+  /**
+   * Meta's messaging limit tier for the business (TIER_250, TIER_2K, ...), or null when it cannot be read. A read only: it sends
+   * nothing. The business-portfolio field is asked first; messaging_limit_tier is the older per-number name for the same limit.
+   */
+  async messagingLimitTier(): Promise<string | null> {
+    if (!this.isConfigured) return null;
+    try {
+      const response = await fetch(
+        `https://graph.facebook.com/${this.apiVersion}/${this.phoneNumberId}?fields=whatsapp_business_manager_messaging_limit,messaging_limit_tier`,
+        { headers: { Authorization: `Bearer ${this.accessToken}` }, signal: AbortSignal.timeout(10_000) },
+      );
+      const body = (await response.json().catch(() => ({}))) as any;
+      if (!response.ok) {
+        this.logger.warn(`Could not read the WhatsApp messaging limit: ${body?.error?.message ?? `HTTP ${response.status}`}`);
+        return null;
+      }
+      return body?.whatsapp_business_manager_messaging_limit ?? body?.messaging_limit_tier ?? null;
+    } catch (error) {
+      this.logger.warn(`Could not read the WhatsApp messaging limit: ${error instanceof Error ? error.message : String(error)}`);
+      return null;
+    }
+  }
 }

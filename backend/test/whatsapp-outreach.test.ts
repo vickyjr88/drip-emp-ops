@@ -48,6 +48,9 @@ function harness(customers: Row[], sentBefore: string[] = [], footer: any = { co
     },
     // Nobody in these tests has replied STOP; that rule is tested against a real database in whatsapp-subscription.test.ts.
     whatsappContact: { findFirst: async () => null },
+    // The messaging-limit count (none of these tests reach the limit).
+    dailyReportRun: { findMany: async () => [] },
+    adminAlert: { findMany: async () => [] },
   };
   const whatsapp: any = {
     isConfigured: true,

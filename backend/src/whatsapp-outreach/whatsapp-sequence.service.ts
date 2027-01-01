@@ -1,3 +1,5 @@
+import { WhatsappLimitService } from '../daily-report/whatsapp-limit.service';
+import { followUpReserve } from '../daily-report/whatsapp-limit';
 import { Injectable, Logger, OnApplicationBootstrap, OnApplicationShutdown, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { WhatsAppService } from '../daily-report/whatsapp.service';
@@ -32,7 +34,12 @@ export class WhatsappSequenceService implements OnApplicationBootstrap, OnApplic
     private readonly whatsapp: WhatsAppService,
     private readonly outreach: WhatsAppOutreachService,
     @Optional() private readonly contacts?: WhatsappContactsService,
-  ) {}
+    @Optional() limits?: WhatsappLimitService,
+  ) {
+    this.limits = limits ?? new WhatsappLimitService(prisma, whatsapp);
+  }
+
+  private readonly limits: WhatsappLimitService;
 
   onApplicationBootstrap() {
     if (!autoSubscribeEnabled()) return;
@@ -63,8 +70,10 @@ export class WhatsappSequenceService implements OnApplicationBootstrap, OnApplic
     }
     if (!inSendWindow(now)) return result;
 
-    const cap = Number(process.env.WHATSAPP_DAILY_SEND_CAP || 200);
-    let sentToday = await this.prisma.whatsappOutreach.count({ where: { status: 'SENT', createdAt: { gte: startOfNairobiDay(now) } } });
+    // Meta's messaging limit over the last 24 hours, shared with every template sender; cart follow-ups keep their reserve.
+    const limit = await this.limits.status(now, followUpReserve());
+    const cap = limit.limit - followUpReserve();
+    let sentToday = limit.used;
     const delays = sequenceDelaysHours();
 
     const due = await this.prisma.whatsappContact.findMany({
@@ -75,7 +84,7 @@ export class WhatsappSequenceService implements OnApplicationBootstrap, OnApplic
 
     for (const contact of due) {
       if (sentToday >= cap) {
-        this.logger.warn(`WhatsApp daily cap of ${cap} reached; the rest wait until tomorrow.`);
+        this.logger.warn(`WhatsApp messaging limit reached (${limit.used} people in the last 24 hours, limit ${limit.limit}); the rest wait.`);
         break;
       }
       // Take the message before sending it: only one slot gets count 1.

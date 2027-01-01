@@ -1,4 +1,6 @@
-import { Injectable, Logger, OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
+import { WhatsappLimitService } from '../daily-report/whatsapp-limit.service';
+import { followUpReserve } from '../daily-report/whatsapp-limit';
+import { Injectable, Logger, OnApplicationBootstrap, OnApplicationShutdown, Optional } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { WhatsAppService } from '../daily-report/whatsapp.service';
 import { EmailLogService } from '../email-log/email-log.service';
@@ -48,7 +50,12 @@ export class ReviewRequestsService implements OnApplicationBootstrap, OnApplicat
     private readonly whatsapp: WhatsAppService,
     private readonly email: EmailLogService,
     private readonly outreach: WhatsAppOutreachService,
-  ) {}
+    @Optional() limits?: WhatsappLimitService,
+  ) {
+    this.limits = limits ?? new WhatsappLimitService(prisma, whatsapp);
+  }
+
+  private readonly limits: WhatsappLimitService;
 
   onApplicationBootstrap() {
     if (!reviewRequestsEnabled()) return;
@@ -204,9 +211,8 @@ export class ReviewRequestsService implements OnApplicationBootstrap, OnApplicat
     if (recent) return { status: 'SKIPPED', detail: `Asked recently, for order ${recent.order.orderNumber}` };
     if (!this.whatsapp.isConfigured) return { status: 'FAILED', detail: 'WhatsApp is not configured on this server' };
 
-    const cap = Number(process.env.WHATSAPP_DAILY_SEND_CAP || 200);
-    const sentToday = await this.prisma.whatsappOutreach.count({ where: { status: 'SENT', createdAt: { gte: startOfNairobiDay(p.now) } } });
-    if (sentToday >= cap) return { status: 'FAILED', detail: `The daily limit of ${cap} WhatsApp messages was reached; it will be tried again` };
+    // Meta's messaging limit over the last 24 hours, shared with every template sender; cart follow-ups keep their reserve.
+    if ((await this.limits.allowance(p.now, followUpReserve())) <= 0) return { status: 'FAILED', detail: 'WhatsApp\'s messaging limit for the last 24 hours was reached; it will be tried again' };
 
     await p.save({ whatsappStatus: 'SENDING' });
     const template = reviewRequestTemplate();

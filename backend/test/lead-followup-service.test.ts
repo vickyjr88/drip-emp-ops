@@ -183,12 +183,13 @@ db('the backlog of thirty days is worked through a batch at a time, newest first
   } finally { await w.cleanup(); await w.prisma.$disconnect(); }
 });
 
-db('the daily cap is respected: leads wait for tomorrow, both channels together', async () => {
-  const w = await world({ env: { WHATSAPP_DAILY_SEND_CAP: '2', LEAD_FOLLOWUP_RESERVE: '1' } });
+db('the messaging limit is respected: leads wait, both channels together', async () => {
+  // Follow-ups may use the whole limit (the reserve is kept back from marketing, not added on top), here a ceiling of 3.
+  const w = await world({ env: { WHATSAPP_DAILY_SEND_CAP: '3', LEAD_FOLLOWUP_RESERVE: '1' } });
   try {
     const a = await w.lead(); const b = await w.lead(); const c = await w.lead(); const d = await w.lead();
     const r = await w.service.tick(NOW);
-    assert.equal(r.sent, 3); // cap 2 + reserve 1
+    assert.equal(r.sent, 3);
     assert.equal(w.emails.length, 3, 'no email goes without its WhatsApp message');
     const states = await Promise.all([a, b, c, d].map(async (l) => (await w.get(l.id)).followUpState));
     assert.equal(states.filter((s) => s === 'DONE').length, 3);
@@ -400,7 +401,7 @@ db('the summary and the dry run say what is waiting and what would happen, witho
     assert.equal(summary.enabled, true);
     assert.equal(summary.window.open, true);
     assert.ok(summary.counts.dueNow >= 2);
-    assert.equal(summary.today.cap, 240);
+    assert.equal(summary.today.cap, 200); // the ceiling set in this world, below the fallback of 250
   } finally { await w.cleanup(); await w.prisma.$disconnect(); }
 });
 

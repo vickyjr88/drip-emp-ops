@@ -1,4 +1,5 @@
-import { BadRequestException, Injectable, Logger, NotFoundException, OnApplicationBootstrap, OnApplicationShutdown } from '@nestjs/common';
+import { WhatsappLimitService } from '../daily-report/whatsapp-limit.service';
+import { BadRequestException, Injectable, Logger, NotFoundException, OnApplicationBootstrap, OnApplicationShutdown, Optional } from '@nestjs/common';
 import { CartLeadFollowUp, Prisma } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
 import { WhatsAppService } from '../daily-report/whatsapp.service';
@@ -57,7 +58,12 @@ export class LeadFollowUpService implements OnApplicationBootstrap, OnApplicatio
     private readonly whatsapp: WhatsAppService,
     private readonly emailLog: EmailLogService,
     private readonly sender: EmailSenderService,
-  ) {}
+    @Optional() limits?: WhatsappLimitService,
+  ) {
+    this.limits = limits ?? new WhatsappLimitService(prisma, whatsapp);
+  }
+
+  private readonly limits: WhatsappLimitService;
 
   onApplicationBootstrap() {
     if (!followUpConfig().enabled) {
@@ -97,8 +103,10 @@ export class LeadFollowUpService implements OnApplicationBootstrap, OnApplicatio
       if (this.pausedUntil && now < this.pausedUntil) { result.paused = this.pausedFor; return result; }
       this.pausedUntil = null; this.pausedFor = null;
 
-      const cap = Number(process.env.WHATSAPP_DAILY_SEND_CAP || 200) + cfg.reserve;
-      const budget = { sentToday: await this.sentToday(now), cap };
+      // Meta's messaging limit over the last 24 hours, shared with every template sender. Follow-ups may use all of it: the
+      // marketing senders leave cfg.reserve of it for them.
+      const limit = await this.limits.status(now);
+      const budget = { sentToday: limit.used, cap: limit.limit };
 
       const leads = await this.prisma.cartLead.findMany({
         where: this.dueWhere(now, cfg),
@@ -426,7 +434,8 @@ export class LeadFollowUpService implements OnApplicationBootstrap, OnApplicatio
       this.prisma.cartLead.groupBy({ by: ['followUpReason'], where: { createdAt: { gte: since }, followUpState: { in: ['FAILED', 'SKIPPED'] } }, _count: true }),
     ]);
     const count = (state: CartLeadFollowUp) => byState.find((r) => r.followUpState === state)?._count ?? 0;
-    const cap = Number(process.env.WHATSAPP_DAILY_SEND_CAP || 200) + cfg.reserve;
+    const limit = await this.limits.status(now);
+    const cap = Number.isFinite(limit.limit) ? limit.limit : null;
     const problem = failedRecently && ['ACCOUNT', 'CONFIG'].includes(classifyFailure(errorCodeOf(failedRecently.error), failedRecently.error)) ? failedRecently.error : null;
     return {
       enabled: cfg.enabled,
@@ -439,9 +448,10 @@ export class LeadFollowUpService implements OnApplicationBootstrap, OnApplicatio
       channels: { whatsapp: this.whatsapp.isConfigured, email: this.sender.isConfigured },
       counts: { waiting: count('PENDING'), dueNow, done: count('DONE'), failed: count('FAILED'), skipped: count('SKIPPED') },
       reasons: byReason.map((r) => ({ reason: r.followUpReason, count: r._count })),
-      today: { whatsapp: sentToday, emails: emailedToday, cap, remaining: Math.max(0, cap - sentToday) },
+      // whatsapp: follow-ups sent today; cap and remaining: Meta's messaging limit and what is left of it over the last 24 hours.
+      today: { whatsapp: sentToday, emails: emailedToday, cap, remaining: Number.isFinite(limit.remaining) ? limit.remaining : null, usedLast24h: limit.used },
       // How long the backlog takes to clear at this pace, so the number is a plan rather than a worry.
-      estimate: dueNow ? { leads: dueNow, perDay: cap, days: Math.max(1, Math.ceil(dueNow / Math.max(1, cap))) } : null,
+      estimate: dueNow ? { leads: dueNow, perDay: cap, days: cap === null ? 1 : Math.max(1, Math.ceil(dueNow / Math.max(1, cap))) } : null,
       lastRun: this.lastTick ? { at: this.lastTick.at.toISOString(), ...this.lastTick.result } : null,
     };
   }
